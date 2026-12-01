@@ -11,10 +11,25 @@ export default function Browse() {
 
   async function load(p: number) {
     try { setError(null); setData(await listIndex(p, PAGE_SIZE)); setPage(p); }
-    catch (e: any) { setError(e.message); }
+    catch (e: unknown) { setError(e instanceof Error ? e.message : String(e)); }
   }
 
-  useEffect(() => { load(1); }, []);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await listIndex(1, PAGE_SIZE);
+        if (active) {
+          setError(null);
+          setData(res);
+          setPage(1);
+        }
+      } catch (e: unknown) {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const totalPages = data ? Math.ceil(data.total / data.page_size) : 0;
 

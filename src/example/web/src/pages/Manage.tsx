@@ -2,14 +2,11 @@ import { useEffect, useState, useRef } from "react";
 import {
   getHealth,
   getSyncStatus,
-  getBatchStatus,
   getConfig,
   updateConfig,
   setGpuEnabled,
   indexImage,
-  indexBatch,
   indexBatchAsync,
-  getBatchTaskStatus,
   clearIndex,
   trainIndex,
   type HealthData,
@@ -25,7 +22,7 @@ import {
 export default function Manage() {
   const [health, setHealth] = useState<HealthData | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
-  const [result, setResult] = useState<IndexStatus | BatchIndexResult | { status: string } | null>(null);
+  const [result, setResult] = useState<IndexStatus | BatchIndexResult | { status: string; [key: string]: unknown } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [training, setTraining] = useState(false);
@@ -45,10 +42,6 @@ export default function Manage() {
     try { setSyncStatus(await getSyncStatus()); } catch { /* server off */ }
   }
 
-  async function refreshConfig() {
-    try { setConfig(await getConfig()); } catch { /* server off */ }
-  }
-
   async function saveConfig(updates: Record<string, unknown>, label: string) {
     setSaving(label);
     try { setConfig(await updateConfig(updates)); refreshHealth(); }
@@ -56,7 +49,15 @@ export default function Manage() {
     finally { setSaving(null); }
   }
 
-  useEffect(() => { refreshHealth(); refreshSync(); refreshConfig(); }, []);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try { const h = await getHealth(); if (active) setHealth(h); } catch { /* server off */ }
+      try { const s = await getSyncStatus(); if (active) setSyncStatus(s); } catch { /* server off */ }
+      try { const c = await getConfig(); if (active) setConfig(c); } catch { /* server off */ }
+    })();
+    return () => { active = false; };
+  }, []);
 
   // SSE: sync status stream (connects when sync might be running)
   useEffect(() => {
@@ -283,7 +284,7 @@ export default function Manage() {
             {rebuildStatus?.phase === "saving" && "Saving new index to disk…"}
             {!rebuildStatus?.phase && "Preparing…"}
           </p>
-          {rebuildStatus?.n_vectors > 0 && (
+          {rebuildStatus && rebuildStatus.n_vectors > 0 && (
             <p className="text-xs text-white/50 mt-2">{rebuildStatus.n_vectors.toLocaleString()} vectors — {rebuildStatus.phase === "training" ? "1–2 minutes" : "5–30 seconds"}</p>
           )}
         </section>

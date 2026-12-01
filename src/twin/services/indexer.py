@@ -800,6 +800,59 @@ class Indexer:
                 filenames.update(m.get("filename", "") for m in meta_list)
             return filenames
 
+    def resolve_image_path(
+        self,
+        filename: str,
+        datasource: str | None = None,
+        item_id: int | None = None,
+    ) -> Path | None:
+        """Resolve a filename to a verified Path based on datasource and optional item_id."""
+        if (
+            not filename
+            or Path(filename).name != filename
+            or filename in (".", "..")
+            or "/" in filename
+            or "\\" in filename
+        ):
+            return None
+
+        def _match_meta(meta: dict) -> Path | None:
+            if meta.get("filename") == filename:
+                raw = meta.get("path", "")
+                if raw:
+                    p = Path(raw)
+                    if p.is_file():
+                        return p
+            return None
+
+        with self._lock:
+            datasources = (
+                (datasource,) if datasource is not None else self.KNOWN_DATASOURCES
+            )
+            if item_id is not None:
+                for ds in datasources:
+                    meta_list = self._metadatas.get(ds, [])
+                    if 0 <= item_id < len(meta_list):
+                        matched = _match_meta(meta_list[item_id])
+                        if matched is not None:
+                            return matched
+
+            # Fallback scan in datasources:
+            for ds in datasources:
+                for meta in self._metadatas.get(ds, []):
+                    matched = _match_meta(meta)
+                    if matched is not None:
+                        return matched
+
+        # Outside lock: ONLY if datasource is None (legacy unpartitioned callers),
+        # check fallback = settings.images_path / filename
+        if datasource is None:
+            fallback = settings.images_path / filename
+            if fallback.is_file():
+                return fallback
+
+        return None
+
     def list_items(
         self,
         page: int = 1,

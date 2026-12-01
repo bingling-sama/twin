@@ -455,10 +455,16 @@ def list_index_endpoint(
 # Serve images
 # ---------------------------------------------------------------------------
 @router.get("/images/{filename}")
-def serve_image(filename: str):
-    """Serve an image file from the images directory (for preview thumbnails)."""
-    file_path = settings.images_path / filename
-    if not file_path.is_file():
+def serve_image(
+    filename: str,
+    datasource: DatasourceType | None = Query(default=None),
+    id: int | None = Query(default=None, ge=0),
+):
+    """Serve an image file from the index or images directory."""
+    if Path(filename).name != filename or filename in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    file_path = indexer.resolve_image_path(filename, datasource=datasource, item_id=id)
+    if file_path is None:
         raise HTTPException(status_code=404, detail="Image not found")
     return FileResponse(file_path)
 
