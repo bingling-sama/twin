@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { SimilarBatchItem, DiscoveredMemberItem } from "../../shared/api/twin";
 import { AssetRef, assetImageUrl } from "../../shared/assets/assetRef";
+import { useModalDialog } from "../../shared/hooks/useModalDialog";
 
 export interface BatchDetailModalProps {
   batch: SimilarBatchItem | null;
@@ -18,36 +19,13 @@ export default function BatchDetailModal({
   onSearchWithAsset,
 }: BatchDetailModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
-  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    if (!batch) return;
-    previouslyFocusedRef.current = document.activeElement as HTMLElement | null;
-    const modalEl = modalRef.current;
-    if (modalEl) {
-      const focusable = modalEl.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusable.length > 0) {
-        focusable[0].focus();
-      }
-    }
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      if (previouslyFocusedRef.current && typeof previouslyFocusedRef.current.focus === "function") {
-        previouslyFocusedRef.current.focus();
-      }
-    };
-  }, [batch, onClose]);
+  useModalDialog({
+    open: batch !== null,
+    onClose,
+    containerRef: modalRef,
+  });
 
   if (!batch) return null;
 
@@ -92,13 +70,13 @@ export default function BatchDetailModal({
               </span>
             </div>
             <p className="text-xs text-stone mt-0.5">
-              分组包含 <strong className="text-slate font-medium">{batch.size}</strong> 个成员（最大差异比: <strong className="font-mono text-slate">{batch.max_diff_ratio.toFixed(3)}</strong>）
+              分组包含 <strong className="text-slate font-medium">{batch.size}</strong> 个成员（最大差异比: <strong className="font-mono text-slate">{batch.max_diff_ratio}</strong>）
             </p>
           </div>
           <button
             type="button"
             aria-label="关闭弹窗"
-            className="text-2xl text-steel hover:bg-hairline px-2.5 py-1 rounded-lg cursor-pointer transition-colors leading-none"
+            className="text-2xl text-steel hover:bg-hairline px-2.5 py-1 rounded-full cursor-pointer transition-colors leading-none"
             onClick={onClose}
           >
             ×
@@ -144,7 +122,7 @@ export default function BatchDetailModal({
                 <div className="flex items-center gap-3 mt-3 flex-wrap">
                   <button
                     type="button"
-                    className="px-3 py-1.5 bg-white border border-hairline rounded-lg text-xs font-medium text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs"
+                    className="px-3.5 py-1.5 bg-white border border-hairline rounded-full text-xs font-medium text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs"
                     onClick={() =>
                       onPreviewAsset(seedAssetRef, [
                         { label: "Role", value: "Seed (代表图)" },
@@ -156,7 +134,7 @@ export default function BatchDetailModal({
                   </button>
                   <button
                     type="button"
-                    className="px-3 py-1.5 bg-brand-green text-brand-teal-deep rounded-lg text-xs font-semibold hover:bg-brand-green-hover transition-colors cursor-pointer shadow-xs"
+                    className="px-3.5 py-1.5 bg-brand-green text-brand-teal-deep rounded-full text-xs font-semibold hover:bg-brand-green-hover transition-colors cursor-pointer shadow-xs"
                     onClick={() => onSearchWithAsset(seedAssetRef)}
                   >
                     以代表图搜索
@@ -238,30 +216,30 @@ export default function BatchDetailModal({
                             {member.dhash_distance !== undefined && member.dhash_distance !== null ? member.dhash_distance : "—"}
                           </td>
                           <td className="py-3 px-4 font-mono text-slate">
-                            {member.diff_ratio !== undefined && member.diff_ratio !== null ? member.diff_ratio.toFixed(3) : "—"}
+                            {member.diff_ratio !== undefined && member.diff_ratio !== null ? member.diff_ratio : "—"}
                           </td>
                           <td className="py-3 px-4 font-mono text-slate">
-                            {member.verifier_score !== undefined && member.verifier_score !== null ? member.verifier_score.toFixed(3) : "—"}
+                            {member.verifier_score !== undefined && member.verifier_score !== null ? member.verifier_score : "—"}
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5 flex-wrap">
                               <button
                                 type="button"
-                                className="px-2.5 py-1 bg-surface border border-hairline rounded text-[11px] font-medium text-slate hover:bg-hairline transition-colors cursor-pointer"
+                                className="px-2.5 py-1 bg-surface border border-hairline rounded-full text-[11px] font-medium text-slate hover:bg-hairline transition-colors cursor-pointer"
                                 onClick={() => onCompareWithSeed(batch.seed, member)}
                               >
                                 对比
                               </button>
                               <button
                                 type="button"
-                                className="px-2.5 py-1 bg-surface border border-hairline rounded text-[11px] font-medium text-slate hover:bg-hairline transition-colors cursor-pointer"
+                                className="px-2.5 py-1 bg-surface border border-hairline rounded-full text-[11px] font-medium text-slate hover:bg-hairline transition-colors cursor-pointer"
                                 onClick={() =>
                                   onPreviewAsset(memberAssetRef, [
                                     { label: "Match Level", value: member.match_level || "—" },
                                     { label: "pHash Distance", value: String(member.phash_distance ?? "—") },
                                     { label: "dHash Distance", value: String(member.dhash_distance ?? "—") },
-                                    { label: "Diff Ratio", value: member.diff_ratio !== undefined ? member.diff_ratio.toFixed(4) : "—" },
-                                    { label: "Verifier Score", value: member.verifier_score !== undefined ? member.verifier_score.toFixed(4) : "—" },
+                                    { label: "Diff Ratio", value: member.diff_ratio !== undefined ? String(member.diff_ratio) : "—" },
+                                    { label: "Verifier Score", value: member.verifier_score !== undefined ? String(member.verifier_score) : "—" },
                                   ])
                                 }
                               >
@@ -269,7 +247,7 @@ export default function BatchDetailModal({
                               </button>
                               <button
                                 type="button"
-                                className="px-2.5 py-1 bg-brand-green/20 border border-brand-green/40 rounded text-[11px] font-semibold text-brand-green-dark hover:bg-brand-green/30 transition-colors cursor-pointer"
+                                className="px-2.5 py-1 bg-brand-green/20 border border-brand-green/40 rounded-full text-[11px] font-semibold text-brand-green-dark hover:bg-brand-green/30 transition-colors cursor-pointer"
                                 onClick={() => onSearchWithAsset(memberAssetRef)}
                               >
                                 搜索
@@ -293,7 +271,7 @@ export default function BatchDetailModal({
           </span>
           <button
             type="button"
-            className="px-4 py-2 bg-surface text-slate border border-hairline rounded-lg text-xs font-medium hover:bg-hairline transition-colors cursor-pointer"
+            className="px-4 py-2 bg-surface text-slate border border-hairline rounded-full text-xs font-medium hover:bg-hairline transition-colors cursor-pointer"
             onClick={onClose}
           >
             关闭

@@ -424,4 +424,104 @@ describe("DiscoverPage & Closed-Loop Integration Tests", () => {
     fireEvent.click(screen.getByRole("link", { name: /^发现$/i }));
     expect(await screen.findByText(/cape_seed_01\.png/i)).toBeInTheDocument();
   });
+
+  it("h) preserves 4-decimal API precision, shows asset count, and detects '0' input change in snapshot banner", async () => {
+    const preciseResponse: DiscoverResponse = {
+      ...sampleDiscoverResponse,
+      batches: [
+        {
+          ...sampleDiscoverResponse.batches[0],
+          max_diff_ratio: 0.1234,
+          members: [
+            {
+              ...sampleDiscoverResponse.batches[0].members[0],
+              diff_ratio: 0.1234,
+              verifier_score: 0.8766,
+            },
+          ],
+        },
+      ],
+    };
+
+    server.use(
+      http.get("*/api/v1/discover/batches", () => HttpResponse.json(preciseResponse))
+    );
+
+    renderApp("/discover");
+    fireEvent.click(screen.getByRole("button", { name: /开始发现/i }));
+
+    expect(await screen.findByText(/2 个返回素材/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/0\.1234/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/0\.8766/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /高级参数/i }));
+    fireEvent.change(screen.getByLabelText(/最大探测次数/i), { target: { value: "0" } });
+    expect(screen.getByText(/上次运行结果/i)).toBeInTheDocument();
+  });
+
+  it("i) manages AssetPreviewModal Escape closing and focus restoration only when open", async () => {
+    server.use(
+      http.get("*/api/v1/discover/batches", () => HttpResponse.json(sampleDiscoverResponse))
+    );
+
+    renderApp("/discover");
+    fireEvent.click(screen.getByRole("button", { name: /开始发现/i }));
+    expect(await screen.findByText(/cape_seed_01\.png/i)).toBeInTheDocument();
+
+    // Closed modal should not steal focus on Escape or render dialog
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    const previewBtn = screen.getByRole("button", { name: /^预览成员$/i });
+    previewBtn.focus();
+    expect(document.activeElement).toBe(previewBtn);
+
+    fireEvent.click(previewBtn);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(previewBtn);
+  });
+
+  it("j) rejects pairwise metrics when same-named seed has a different seedId", async () => {
+    const sameNameDifferentIdResponse: DiscoverResponse = {
+      ...twoBatchResponse,
+      batches: [
+        twoBatchResponse.batches[0],
+        {
+          ...twoBatchResponse.batches[1],
+          seed: {
+            ...twoBatchResponse.batches[1].seed,
+            id: 999,
+            filename: "cape_seed_01.png", // Same filename as batch 1 seed, different ID!
+          },
+        },
+      ],
+    };
+
+    server.use(
+      http.get("*/api/v1/discover/batches", () => HttpResponse.json(sameNameDifferentIdResponse))
+    );
+
+    renderApp("/discover");
+    fireEvent.click(screen.getByRole("button", { name: /开始发现/i }));
+    expect((await screen.findAllByText(/cape_variant_02\.png/i)).length).toBeGreaterThanOrEqual(1);
+
+    // Put batch 1's member as Candidate
+    fireEvent.click(screen.getAllByRole("button", { name: /对比首对/i })[0]);
+    expect(screen.getByText(/Server DiffMaskVerifier \(Discover batch\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /Close Comparison/i })[0]);
+
+    // Replace Reference with batch 2's same-named seed (id=999 vs expected seedId=101)
+    const previewSeedBtns = screen.getAllByRole("button", { name: /^预览$/i });
+    fireEvent.click(previewSeedBtns[1]);
+    fireEvent.click(screen.getByRole("button", { name: /Set as Reference/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Close$/i }));
+
+    fireEvent.click(screen.getAllByRole("button", { name: /对比 \(2\/2\)/i })[0]);
+    expect(screen.getByText(/未计算成对指标/i)).toBeInTheDocument();
+  });
 });

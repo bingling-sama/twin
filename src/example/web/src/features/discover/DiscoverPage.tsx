@@ -6,38 +6,11 @@ import { AssetRef, assetImageUrl } from "../../shared/assets/assetRef";
 import { AssetPreviewModal } from "../../shared/preview/AssetPreviewModal";
 import BatchDetailModal from "./BatchDetailModal";
 import { buildDiscoverJsonExport, buildDiscoverCsvExport, triggerDownload } from "./exportDiscover";
-
-function parseInitialDiscoverParams(searchParams: URLSearchParams, fallback: {
-  datasource: DatasourceType;
-  mode: DiscoveryMode;
-  max_batches: number;
-  batch_size: number;
-  max_probes: number;
-  seed_strategy: SeedStrategy;
-}) {
-  const dsParam = searchParams.get("datasource");
-  const modeParam = searchParams.get("mode");
-  const maxBatchesParam = searchParams.get("max_batches");
-  const batchSizeParam = searchParams.get("batch_size");
-  const maxProbesParam = searchParams.get("max_probes");
-  const seedStrategyParam = searchParams.get("seed_strategy");
-
-  const datasource: DatasourceType = dsParam === "cape" ? "cape" : dsParam === "skin" ? "skin" : fallback.datasource;
-  const mode: DiscoveryMode = modeParam === "variants" ? "variants" : modeParam === "confirmed" ? "confirmed" : fallback.mode;
-  const max_batches = maxBatchesParam
-    ? Math.min(50, Math.max(1, parseInt(maxBatchesParam, 10) || fallback.max_batches))
-    : fallback.max_batches;
-  const batch_size = batchSizeParam
-    ? Math.min(20, Math.max(2, parseInt(batchSizeParam, 10) || fallback.batch_size))
-    : fallback.batch_size;
-  const max_probes = maxProbesParam
-    ? Math.min(1000, Math.max(1, parseInt(maxProbesParam, 10) || fallback.max_probes))
-    : fallback.max_probes;
-  const seed_strategy: SeedStrategy =
-    seedStrategyParam === "sequential" ? "sequential" : seedStrategyParam === "random" ? "random" : fallback.seed_strategy;
-
-  return { datasource, mode, max_batches, batch_size, max_probes, seed_strategy };
-}
+import {
+  DISCOVER_BOUNDS,
+  parseDiscoverSearchParams,
+  validateDiscoverForm,
+} from "./discoverConfig";
 
 export default function DiscoverPage() {
   const navigate = useNavigate();
@@ -62,7 +35,7 @@ export default function DiscoverPage() {
     setCompareCandidate,
   } = session;
 
-  const [initialParams] = useState(() => parseInitialDiscoverParams(searchParams, params));
+  const [initialParams] = useState(() => parseDiscoverSearchParams(searchParams, params));
 
   // Local form inputs state for controlled editing & validation before submitting
   const [datasource, setDatasource] = useState<DatasourceType>(initialParams.datasource);
@@ -72,6 +45,20 @@ export default function DiscoverPage() {
   const [maxProbesStr, setMaxProbesStr] = useState<string>(String(initialParams.max_probes));
   const [seedStrategy, setSeedStrategy] = useState<SeedStrategy>(initialParams.seed_strategy);
 
+  // Keep form synced on browser Back/Forward navigation without triggering discovery
+  const searchParamsStr = searchParams.toString();
+  const [syncedSearchStr, setSyncedSearchStr] = useState<string>(searchParamsStr);
+  if (searchParamsStr !== syncedSearchStr) {
+    setSyncedSearchStr(searchParamsStr);
+    const parsed = parseDiscoverSearchParams(searchParams, params);
+    setDatasource(parsed.datasource);
+    setMode(parsed.mode);
+    setMaxBatchesStr(String(parsed.max_batches));
+    setBatchSizeStr(String(parsed.batch_size));
+    setMaxProbesStr(String(parsed.max_probes));
+    setSeedStrategy(parsed.seed_strategy);
+  }
+
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
@@ -79,6 +66,9 @@ export default function DiscoverPage() {
   const [previewAsset, setPreviewAsset] = useState<AssetRef | null>(null);
   const [previewExtraMeta, setPreviewExtraMeta] = useState<{ label: string; value: string }[]>([]);
   const [detailBatch, setDetailBatch] = useState<SimilarBatchItem | null>(null);
+
+  const closeDetailModal = useCallback(() => setDetailBatch(null), []);
+  const closePreviewModal = useCallback(() => setPreviewAsset(null), []);
 
   const openPreview = (asset: AssetRef, meta: { label: string; value: string }[] = []) => {
     setPreviewAsset(asset);
@@ -98,44 +88,32 @@ export default function DiscoverPage() {
     e.preventDefault();
     setValidationError(null);
 
-    const mb = parseInt(maxBatchesStr, 10);
-    const bs = parseInt(batchSizeStr, 10);
-    const mp = parseInt(maxProbesStr, 10);
-
-    if (isNaN(mb) || mb < 1 || mb > 50) {
-      setValidationError("max_batches 必须在 1 到 50 之间");
-      return;
-    }
-    if (isNaN(bs) || bs < 2 || bs > 20) {
-      setValidationError("batch_size 必须在 2 到 20 之间");
-      return;
-    }
-    if (isNaN(mp) || mp < 1 || mp > 1000) {
-      setValidationError("max_probes 必须在 1 到 1000 之间");
-      return;
-    }
-
-    const nextParams = {
+    const validated = validateDiscoverForm({
       datasource,
       mode,
-      max_batches: mb,
-      batch_size: bs,
-      max_probes: mp,
-      seed_strategy: seedStrategy,
-    };
+      maxBatchesStr,
+      batchSizeStr,
+      maxProbesStr,
+      seedStrategy,
+    });
 
+    if (!validated.ok) {
+      setValidationError(validated.error);
+      return;
+    }
+
+    const nextParams = validated.params;
     setDiscoverParams(nextParams);
-    setSearchParams(
-      {
-        datasource,
-        mode,
-        max_batches: String(mb),
-        batch_size: String(bs),
-        max_probes: String(mp),
-        seed_strategy: seedStrategy,
-      },
-      { replace: true }
-    );
+    const nextSearch = {
+      datasource: nextParams.datasource,
+      mode: nextParams.mode,
+      max_batches: String(nextParams.max_batches),
+      batch_size: String(nextParams.batch_size),
+      max_probes: String(nextParams.max_probes),
+      seed_strategy: nextParams.seed_strategy,
+    };
+    setSyncedSearchStr(new URLSearchParams(nextSearch).toString());
+    setSearchParams(nextSearch);
 
     runDiscover(nextParams);
   };
@@ -171,6 +149,7 @@ export default function DiscoverPage() {
       path: member.path,
       metrics: {
         source: "discover",
+        seedId: seed.id,
         seedFilename: seed.filename,
         dhashDistance: member.dhash_distance,
         phashDistance: member.phash_distance,
@@ -182,21 +161,18 @@ export default function DiscoverPage() {
     openComparePair(seedRef, memberRef);
   };
 
-  // Check if current form params differ from lastRunParams
+  // Check if current form params differ from lastRunParams (without masking "0" or invalid inputs)
   const paramsDiffer = useCallback(() => {
     if (!lastRunParams) return false;
-    const mb = parseInt(maxBatchesStr, 10) || params.max_batches;
-    const bs = parseInt(batchSizeStr, 10) || params.batch_size;
-    const mp = parseInt(maxProbesStr, 10) || params.max_probes;
     return (
       lastRunParams.datasource !== datasource ||
       lastRunParams.mode !== mode ||
-      lastRunParams.max_batches !== mb ||
-      lastRunParams.batch_size !== bs ||
-      lastRunParams.max_probes !== mp ||
+      String(lastRunParams.max_batches) !== maxBatchesStr.trim() ||
+      String(lastRunParams.batch_size) !== batchSizeStr.trim() ||
+      String(lastRunParams.max_probes) !== maxProbesStr.trim() ||
       lastRunParams.seed_strategy !== seedStrategy
     );
-  }, [lastRunParams, datasource, mode, maxBatchesStr, batchSizeStr, maxProbesStr, seedStrategy, params]);
+  }, [lastRunParams, datasource, mode, maxBatchesStr, batchSizeStr, maxProbesStr, seedStrategy]);
 
   return (
     <div className="min-h-screen bg-surface p-6 flex flex-col gap-6 max-w-[1400px] mx-auto">
@@ -217,14 +193,14 @@ export default function DiscoverPage() {
           <button
             type="button"
             onClick={() => navigate("/library")}
-            className="px-3.5 py-2 bg-white border border-hairline rounded-lg text-xs font-medium text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs"
+            className="px-4 py-2 bg-white border border-hairline rounded-full text-xs font-medium text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs"
           >
             浏览索引库 (/library)
           </button>
           <button
             type="button"
             onClick={() => navigate("/manage")}
-            className="px-3.5 py-2 bg-white border border-hairline rounded-lg text-xs font-medium text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs"
+            className="px-4 py-2 bg-white border border-hairline rounded-full text-xs font-medium text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs"
           >
             系统管理 (/manage)
           </button>
@@ -290,7 +266,7 @@ export default function DiscoverPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="flex-1 py-2.5 px-5 bg-brand-green text-brand-teal-deep rounded-xl text-xs font-semibold hover:bg-brand-green-hover transition-colors shadow-sm disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+                className="flex-1 py-2.5 px-5 bg-brand-green text-brand-teal-deep rounded-full text-xs font-semibold hover:bg-brand-green-hover transition-colors shadow-sm disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
               >
                 {loading && (
                   <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-brand-teal-deep" fill="none" viewBox="0 0 24 24">
@@ -309,7 +285,7 @@ export default function DiscoverPage() {
                 <button
                   type="button"
                   onClick={cancelDiscover}
-                  className="py-2.5 px-4 bg-danger-soft text-danger border border-danger/30 rounded-xl text-xs font-semibold hover:bg-danger/20 transition-colors cursor-pointer shadow-xs"
+                  className="py-2.5 px-4 bg-danger-soft text-danger border border-danger/30 rounded-full text-xs font-semibold hover:bg-danger/20 transition-colors cursor-pointer shadow-xs"
                 >
                   取消等待
                 </button>
@@ -318,7 +294,7 @@ export default function DiscoverPage() {
               <button
                 type="button"
                 onClick={() => setShowAdvanced(!showAdvanced)}
-                className="py-2.5 px-3.5 bg-surface text-slate border border-hairline rounded-xl text-xs font-medium hover:bg-hairline transition-colors cursor-pointer shadow-xs"
+                className="py-2.5 px-4 bg-surface text-slate border border-hairline rounded-full text-xs font-medium hover:bg-hairline transition-colors cursor-pointer shadow-xs"
               >
                 {showAdvanced ? "收起高级参数" : "高级参数"}
               </button>
@@ -336,12 +312,14 @@ export default function DiscoverPage() {
           {showAdvanced && (
             <div className="pt-4 border-t border-hairline grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-surface-soft p-4 rounded-xl">
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="discover-max-batches" className="text-[11px] font-semibold uppercase tracking-wider text-stone">最大分组数 (max_batches: 1..50)</label>
+                <label htmlFor="discover-max-batches" className="text-[11px] font-semibold uppercase tracking-wider text-stone">
+                  最大分组数 (max_batches: {DISCOVER_BOUNDS.max_batches.min}..{DISCOVER_BOUNDS.max_batches.max})
+                </label>
                 <input
                   id="discover-max-batches"
                   type="number"
-                  min="1"
-                  max="50"
+                  min={DISCOVER_BOUNDS.max_batches.min}
+                  max={DISCOVER_BOUNDS.max_batches.max}
                   value={maxBatchesStr}
                   onChange={(e) => setMaxBatchesStr(e.target.value)}
                   className="bg-white border border-hairline rounded-lg px-3 py-2 text-xs font-mono text-ink focus:outline-none focus:border-brand-green"
@@ -349,12 +327,14 @@ export default function DiscoverPage() {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="discover-batch-size" className="text-[11px] font-semibold uppercase tracking-wider text-stone">每组条目数 (batch_size: 2..20)</label>
+                <label htmlFor="discover-batch-size" className="text-[11px] font-semibold uppercase tracking-wider text-stone">
+                  每组条目数 (batch_size: {DISCOVER_BOUNDS.batch_size.min}..{DISCOVER_BOUNDS.batch_size.max})
+                </label>
                 <input
                   id="discover-batch-size"
                   type="number"
-                  min="2"
-                  max="20"
+                  min={DISCOVER_BOUNDS.batch_size.min}
+                  max={DISCOVER_BOUNDS.batch_size.max}
                   value={batchSizeStr}
                   onChange={(e) => setBatchSizeStr(e.target.value)}
                   className="bg-white border border-hairline rounded-lg px-3 py-2 text-xs font-mono text-ink focus:outline-none focus:border-brand-green"
@@ -362,12 +342,14 @@ export default function DiscoverPage() {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label htmlFor="discover-max-probes" className="text-[11px] font-semibold uppercase tracking-wider text-stone">最大探测次数 (max_probes: 1..1000)</label>
+                <label htmlFor="discover-max-probes" className="text-[11px] font-semibold uppercase tracking-wider text-stone">
+                  最大探测次数 (max_probes: {DISCOVER_BOUNDS.max_probes.min}..{DISCOVER_BOUNDS.max_probes.max})
+                </label>
                 <input
                   id="discover-max-probes"
                   type="number"
-                  min="1"
-                  max="1000"
+                  min={DISCOVER_BOUNDS.max_probes.min}
+                  max={DISCOVER_BOUNDS.max_probes.max}
                   value={maxProbesStr}
                   onChange={(e) => setMaxProbesStr(e.target.value)}
                   className="bg-white border border-hairline rounded-lg px-3 py-2 text-xs font-mono text-ink focus:outline-none focus:border-brand-green"
@@ -393,7 +375,7 @@ export default function DiscoverPage() {
 
       {/* Status & Honesty Banners */}
       {loading && (
-        <div className="bg-brand-green/10 border border-brand-green/30 text-brand-green-dark px-5 py-4 rounded-2xl text-xs flex items-center gap-3 shadow-xs animate-pulse">
+        <div className="bg-brand-green/10 border border-brand-green/30 text-brand-green-dark px-5 py-4 rounded-2xl text-xs flex items-center gap-3 shadow-xs">
           <svg className="animate-spin h-5 w-5 text-brand-green-dark shrink-0" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path
@@ -420,7 +402,7 @@ export default function DiscoverPage() {
           <button
             type="button"
             onClick={() => runDiscover()}
-            className="px-3 py-1.5 bg-danger text-white rounded-lg text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+            className="px-3.5 py-1.5 bg-danger text-white rounded-full text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shrink-0"
           >
             重试
           </button>
@@ -440,7 +422,7 @@ export default function DiscoverPage() {
           <button
             type="button"
             onClick={handleStartOrRerun}
-            className="px-3 py-1.5 bg-brand-green text-brand-teal-deep rounded-lg text-xs font-semibold hover:bg-brand-green-hover transition-colors cursor-pointer shrink-0"
+            className="px-3.5 py-1.5 bg-brand-green text-brand-teal-deep rounded-full text-xs font-semibold hover:bg-brand-green-hover transition-colors cursor-pointer shrink-0"
           >
             以新参数运行
           </button>
@@ -479,10 +461,13 @@ export default function DiscoverPage() {
           <div className="bg-white p-6 rounded-2xl border border-hairline shadow-xs flex flex-col gap-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-bold text-ink flex items-center gap-2">
+                <h2 className="text-base font-bold text-ink flex items-center gap-2 flex-wrap">
                   <span>发现摘要</span>
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-green/20 text-brand-green-dark font-mono">
                     {result.count} 个分组
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface border border-hairline text-slate font-mono">
+                    {result.batches.reduce((acc, b) => acc + b.size, 0)} 个返回素材
                   </span>
                 </h2>
                 <div className="text-xs text-stone mt-1 flex items-center gap-4 flex-wrap">
@@ -495,6 +480,11 @@ export default function DiscoverPage() {
                     <span>运行时间: <strong className="font-mono text-slate">{new Date(ranAt).toLocaleTimeString()}</strong></span>
                   )}
                 </div>
+                {lastRunParams && (
+                  <div className="text-[11px] text-stone mt-1 font-mono">
+                    运行参数: datasource={lastRunParams.datasource}, mode={lastRunParams.mode}, max_batches={lastRunParams.max_batches}, batch_size={lastRunParams.batch_size}, max_probes={lastRunParams.max_probes}, seed_strategy={lastRunParams.seed_strategy}
+                  </div>
+                )}
               </div>
 
               {/* Export Buttons */}
@@ -502,7 +492,7 @@ export default function DiscoverPage() {
                 <button
                   type="button"
                   onClick={handleExportJson}
-                  className="px-3.5 py-2 bg-white border border-hairline rounded-lg text-xs font-semibold text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
+                  className="px-4 py-2 bg-white border border-hairline rounded-full text-xs font-semibold text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
                   <svg className="w-4 h-4 text-stone" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -512,7 +502,7 @@ export default function DiscoverPage() {
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  className="px-3.5 py-2 bg-white border border-hairline rounded-lg text-xs font-semibold text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
+                  className="px-4 py-2 bg-white border border-hairline rounded-full text-xs font-semibold text-slate hover:bg-surface transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
                   <svg className="w-4 h-4 text-stone" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -586,14 +576,14 @@ export default function DiscoverPage() {
                       <div>
                         <div className="text-sm font-bold text-ink">相似分组</div>
                         <div className="text-xs text-stone font-mono">
-                          包含 <strong className="text-slate font-medium">{batch.size}</strong> 个成员 · 最大差异比: <strong className="text-slate font-mono">{batch.max_diff_ratio.toFixed(3)}</strong>
+                          包含 <strong className="text-slate font-medium">{batch.size}</strong> 个成员 · 最大差异比: <strong className="text-slate font-mono">{batch.max_diff_ratio}</strong>
                         </div>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setDetailBatch(batch)}
-                      className="px-3 py-1.5 bg-brand-green/20 border border-brand-green/40 rounded-lg text-xs font-semibold text-brand-green-dark hover:bg-brand-green/30 transition-colors cursor-pointer shadow-xs"
+                      className="px-3.5 py-1.5 bg-brand-green/20 border border-brand-green/40 rounded-full text-xs font-semibold text-brand-green-dark hover:bg-brand-green/30 transition-colors cursor-pointer shadow-xs"
                     >
                       组详情 ({batch.size})
                     </button>
@@ -624,14 +614,14 @@ export default function DiscoverPage() {
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          className="px-1.5 py-0.5 bg-white border border-hairline rounded text-[10px] text-slate hover:bg-surface cursor-pointer"
+                          className="px-2 py-0.5 bg-white border border-hairline rounded-full text-[10px] text-slate hover:bg-surface cursor-pointer"
                           onClick={() => openPreview(seedAssetRef, [{ label: "Role", value: "Seed (代表图)" }])}
                         >
                           预览
                         </button>
                         <button
                           type="button"
-                          className="px-1.5 py-0.5 bg-brand-green/20 border border-brand-green/40 rounded text-[10px] font-semibold text-brand-green-dark hover:bg-brand-green/35 cursor-pointer"
+                          className="px-2 py-0.5 bg-brand-green/20 border border-brand-green/40 rounded-full text-[10px] font-semibold text-brand-green-dark hover:bg-brand-green/35 cursor-pointer"
                           onClick={() => {
                             queueSearchWithAsset(seedAssetRef);
                             navigate("/search");
@@ -651,12 +641,12 @@ export default function DiscoverPage() {
 
                           return (
                             <div key={mImgKey} className="flex flex-col items-center gap-1 shrink-0">
-                              <div
-                                className="w-14 h-14 bg-white rounded-md overflow-hidden border border-hairline flex items-center justify-center bg-checkerboard cursor-pointer hover:border-brand-green transition-colors shadow-xs"
-                                title={`${member.filename}\nDiff: ${member.diff_ratio?.toFixed(3) ?? "—"}`}
-                                onClick={() =>
-                                  setDetailBatch(batch)
-                                }
+                              <button
+                                type="button"
+                                aria-label={`查看 ${member.filename} 所属分组详情`}
+                                className="w-14 h-14 bg-white rounded-md overflow-hidden border border-hairline flex items-center justify-center bg-checkerboard cursor-pointer hover:border-brand-green transition-colors shadow-xs p-0"
+                                title={`${member.filename}\nDiff: ${member.diff_ratio ?? "—"}`}
+                                onClick={() => setDetailBatch(batch)}
                               >
                                 {imgErrors[mImgKey] ? (
                                   <div className="text-[8px] text-stone text-center">X</div>
@@ -668,7 +658,7 @@ export default function DiscoverPage() {
                                     onError={() => handleImageError(mImgKey)}
                                   />
                                 )}
-                              </div>
+                              </button>
                               <span className="text-[9px] font-mono text-stone truncate max-w-[56px]" title={member.filename}>
                                 {member.filename}
                               </span>
@@ -716,8 +706,8 @@ export default function DiscoverPage() {
                                 </div>
                                 <div className="text-[11px] text-stone font-mono flex items-center gap-2 mt-0.5 flex-wrap">
                                   <span>pHash: <strong className="text-slate font-mono">{member.phash_distance ?? "—"}</strong></span>
-                                  <span>差异比: <strong className="text-slate font-mono">{member.diff_ratio !== undefined ? member.diff_ratio.toFixed(3) : "—"}</strong></span>
-                                  <span>验证分: <strong className="text-slate font-mono">{member.verifier_score !== undefined ? member.verifier_score.toFixed(3) : "—"}</strong></span>
+                                  <span>差异比: <strong className="text-slate font-mono">{member.diff_ratio !== undefined ? member.diff_ratio : "—"}</strong></span>
+                                  <span>验证分: <strong className="text-slate font-mono">{member.verifier_score !== undefined ? member.verifier_score : "—"}</strong></span>
                                 </div>
                               </div>
                             </div>
@@ -725,21 +715,21 @@ export default function DiscoverPage() {
                             <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                               <button
                                 type="button"
-                                className="px-2.5 py-1 bg-white border border-hairline rounded text-[11px] font-medium text-slate hover:bg-surface transition-colors cursor-pointer"
+                                className="px-2.5 py-1 bg-white border border-hairline rounded-full text-[11px] font-medium text-slate hover:bg-surface transition-colors cursor-pointer"
                                 onClick={() => handleCompareWithSeed(batch.seed, member)}
                               >
                                 对比首对
                               </button>
                               <button
                                 type="button"
-                                className="px-2.5 py-1 bg-white border border-hairline rounded text-[11px] font-medium text-slate hover:bg-surface transition-colors cursor-pointer"
+                                className="px-2.5 py-1 bg-white border border-hairline rounded-full text-[11px] font-medium text-slate hover:bg-surface transition-colors cursor-pointer"
                                 onClick={() =>
                                   openPreview(mAssetRef, [
                                     { label: "Role", value: "Member (成员)" },
                                     { label: "Seed", value: batch.seed.filename },
                                     { label: "pHash Distance", value: String(member.phash_distance ?? "—") },
-                                    { label: "Diff Ratio", value: member.diff_ratio !== undefined ? member.diff_ratio.toFixed(4) : "—" },
-                                    { label: "Verifier Score", value: member.verifier_score !== undefined ? member.verifier_score.toFixed(4) : "—" },
+                                    { label: "Diff Ratio", value: member.diff_ratio !== undefined ? String(member.diff_ratio) : "—" },
+                                    { label: "Verifier Score", value: member.verifier_score !== undefined ? String(member.verifier_score) : "—" },
                                   ])
                                 }
                               >
@@ -747,7 +737,7 @@ export default function DiscoverPage() {
                               </button>
                               <button
                                 type="button"
-                                className="px-2.5 py-1 bg-brand-green/20 border border-brand-green/40 rounded text-[11px] font-semibold text-brand-green-dark hover:bg-brand-green/35 transition-colors cursor-pointer"
+                                className="px-2.5 py-1 bg-brand-green/20 border border-brand-green/40 rounded-full text-[11px] font-semibold text-brand-green-dark hover:bg-brand-green/35 transition-colors cursor-pointer"
                                 onClick={() => {
                                   queueSearchWithAsset(mAssetRef);
                                   navigate("/search");
@@ -771,7 +761,7 @@ export default function DiscoverPage() {
       {/* Modals */}
       <BatchDetailModal
         batch={detailBatch}
-        onClose={() => setDetailBatch(null)}
+        onClose={closeDetailModal}
         onPreviewAsset={(asset, meta) => openPreview(asset, meta ?? [])}
         onCompareWithSeed={(seed, member) => {
           setDetailBatch(null);
@@ -787,7 +777,7 @@ export default function DiscoverPage() {
       <AssetPreviewModal
         asset={previewAsset}
         extraMeta={previewExtraMeta}
-        onClose={() => setPreviewAsset(null)}
+        onClose={closePreviewModal}
         onAddToCompare={(asset, slot) => {
           if (slot === "reference") {
             setCompareReference(asset);

@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import { type AssetRef, assetImageUrl } from "../assets/assetRef";
+import { useModalDialog } from "../hooks/useModalDialog";
 import { ZoomCanvas, type ZoomState } from "./ZoomCanvas";
 
 export interface CompareDrawerProps {
@@ -12,6 +13,18 @@ export interface CompareDrawerProps {
   onSearchWithAsset: (asset: AssetRef) => void;
 }
 
+function matchesVerifiedDiscoverSeed(
+  member: AssetRef,
+  seed: AssetRef
+): member is AssetRef & { metrics: NonNullable<AssetRef["metrics"]> } {
+  const m = member.metrics;
+  if (!m || m.source !== "discover") return false;
+  if (member.datasource !== seed.datasource) return false;
+  if (m.seedFilename !== seed.filename) return false;
+  if (m.seedId !== undefined && seed.id !== undefined && m.seedId !== seed.id) return false;
+  return true;
+}
+
 export function CompareDrawer({
   open,
   reference,
@@ -22,7 +35,6 @@ export function CompareDrawer({
   onSearchWithAsset,
 }: CompareDrawerProps) {
   const modalRef = useRef<HTMLDivElement>(null);
-  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
   // Linked zoom state for synchronized comparison
   const [linkedZoom, setLinkedZoom] = useState(true);
@@ -42,32 +54,15 @@ export function CompareDrawer({
 
   const [background, setBackground] = useState<"checkerboard" | "surface">("checkerboard");
 
-  useEffect(() => {
-    if (!open) return;
-    previouslyFocusedRef.current = document.activeElement as HTMLElement | null;
-    const el = modalRef.current;
-    if (el) {
-      const focusable = el.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusable.length > 0) focusable[0].focus();
-    }
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      if (previouslyFocusedRef.current && typeof previouslyFocusedRef.current.focus === "function") {
-        previouslyFocusedRef.current.focus();
-      }
-    };
-  }, [open, onClose]);
+  useModalDialog({
+    open,
+    onClose,
+    containerRef: modalRef,
+  });
 
   if (!open) return null;
 
-  // Pairwise metrics honesty gate check
+  // Pairwise metrics honesty gate check (requires matching datasource, filename, and seedId when known)
   let hasPairwiseMetrics = false;
   let metricsSourceNote = "";
   let pairwiseData: {
@@ -79,36 +74,25 @@ export function CompareDrawer({
   } = {};
 
   if (reference && candidate) {
-    const refMetrics = reference.metrics;
-    const candMetrics = candidate.metrics;
-
-    if (
-      candMetrics?.source === "discover" &&
-      candMetrics.seedFilename === reference.filename &&
-      candidate.datasource === reference.datasource
-    ) {
+    if (matchesVerifiedDiscoverSeed(candidate, reference)) {
       hasPairwiseMetrics = true;
       metricsSourceNote = "Server DiffMaskVerifier (Discover batch)";
       pairwiseData = {
-        diffRatio: candMetrics.diffRatio,
-        phashDistance: candMetrics.phashDistance,
-        dhashDistance: candMetrics.dhashDistance,
-        verifierScore: candMetrics.verifierScore,
-        matchLevel: candMetrics.matchLevel,
+        diffRatio: candidate.metrics.diffRatio,
+        phashDistance: candidate.metrics.phashDistance,
+        dhashDistance: candidate.metrics.dhashDistance,
+        verifierScore: candidate.metrics.verifierScore,
+        matchLevel: candidate.metrics.matchLevel,
       };
-    } else if (
-      refMetrics?.source === "discover" &&
-      refMetrics.seedFilename === candidate.filename &&
-      reference.datasource === candidate.datasource
-    ) {
+    } else if (matchesVerifiedDiscoverSeed(reference, candidate)) {
       hasPairwiseMetrics = true;
       metricsSourceNote = "Server DiffMaskVerifier (Discover batch)";
       pairwiseData = {
-        diffRatio: refMetrics.diffRatio,
-        phashDistance: refMetrics.phashDistance,
-        dhashDistance: refMetrics.dhashDistance,
-        verifierScore: refMetrics.verifierScore,
-        matchLevel: refMetrics.matchLevel,
+        diffRatio: reference.metrics.diffRatio,
+        phashDistance: reference.metrics.phashDistance,
+        dhashDistance: reference.metrics.dhashDistance,
+        verifierScore: reference.metrics.verifierScore,
+        matchLevel: reference.metrics.matchLevel,
       };
     }
   }
@@ -140,7 +124,7 @@ export function CompareDrawer({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              className="px-3 py-1.5 bg-white border border-hairline rounded-lg text-xs font-medium text-slate hover:bg-hairline transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
+              className="px-3 py-1.5 bg-white border border-hairline rounded-full text-xs font-medium text-slate hover:bg-hairline transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
               onClick={() => setLinkedZoom((l) => !l)}
             >
               <span className={`w-2 h-2 rounded-full ${linkedZoom ? "bg-brand-green" : "bg-stone"}`} />
@@ -148,7 +132,7 @@ export function CompareDrawer({
             </button>
             <button
               type="button"
-              className="px-3 py-1.5 bg-white border border-hairline rounded-lg text-xs font-medium text-slate hover:bg-hairline transition-colors cursor-pointer shadow-xs"
+              className="px-3 py-1.5 bg-white border border-hairline rounded-full text-xs font-medium text-slate hover:bg-hairline transition-colors cursor-pointer shadow-xs"
               onClick={() => {
                 const reset = { zoom: 1, pan: { x: 0, y: 0 } };
                 setSharedZoomState(reset);
@@ -160,14 +144,14 @@ export function CompareDrawer({
             </button>
             <button
               type="button"
-              className="px-3 py-1.5 bg-white border border-hairline rounded-lg text-xs font-medium text-slate hover:bg-hairline transition-colors cursor-pointer shadow-xs"
+              className="px-3 py-1.5 bg-white border border-hairline rounded-full text-xs font-medium text-slate hover:bg-hairline transition-colors cursor-pointer shadow-xs"
               onClick={() => setBackground((b) => (b === "checkerboard" ? "surface" : "checkerboard"))}
             >
               Bg: {background === "checkerboard" ? "Checker" : "Solid"}
             </button>
             <button
               type="button"
-              className="px-3 py-1.5 bg-brand-teal text-white rounded-lg text-xs font-medium hover:bg-brand-teal-deep transition-colors cursor-pointer shadow-xs"
+              className="px-3 py-1.5 bg-brand-teal text-white rounded-full text-xs font-medium hover:bg-brand-teal-deep transition-colors cursor-pointer shadow-xs"
               onClick={onSwap}
               disabled={!reference && !candidate}
             >
@@ -176,7 +160,7 @@ export function CompareDrawer({
             <button
               type="button"
               aria-label="Close comparison drawer"
-              className="text-2xl text-steel hover:bg-hairline px-2.5 py-1 rounded-lg cursor-pointer transition-colors leading-none ml-2"
+              className="text-2xl text-steel hover:bg-hairline px-2.5 py-1 rounded-full cursor-pointer transition-colors leading-none ml-2"
               onClick={onClose}
             >
               ×
@@ -203,14 +187,14 @@ export function CompareDrawer({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      className="px-2.5 py-1 bg-surface border border-hairline rounded text-[11px] font-medium text-slate hover:bg-hairline cursor-pointer"
+                      className="px-2.5 py-1 bg-surface border border-hairline rounded-full text-[11px] font-medium text-slate hover:bg-hairline cursor-pointer"
                       onClick={() => onSearchWithAsset(reference)}
                     >
                       Search with this
                     </button>
                     <button
                       type="button"
-                      className="px-2 py-1 bg-danger-soft text-danger border border-danger/30 rounded text-[11px] font-medium hover:bg-danger/10 cursor-pointer"
+                      className="px-2.5 py-1 bg-danger-soft text-danger border border-danger/30 rounded-full text-[11px] font-medium hover:bg-danger/10 cursor-pointer"
                       onClick={() => onClearSlot("reference")}
                     >
                       Clear
@@ -257,14 +241,14 @@ export function CompareDrawer({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      className="px-2.5 py-1 bg-surface border border-hairline rounded text-[11px] font-medium text-slate hover:bg-hairline cursor-pointer"
+                      className="px-2.5 py-1 bg-surface border border-hairline rounded-full text-[11px] font-medium text-slate hover:bg-hairline cursor-pointer"
                       onClick={() => onSearchWithAsset(candidate)}
                     >
                       Search with this
                     </button>
                     <button
                       type="button"
-                      className="px-2 py-1 bg-danger-soft text-danger border border-danger/30 rounded text-[11px] font-medium hover:bg-danger/10 cursor-pointer"
+                      className="px-2.5 py-1 bg-danger-soft text-danger border border-danger/30 rounded-full text-[11px] font-medium hover:bg-danger/10 cursor-pointer"
                       onClick={() => onClearSlot("candidate")}
                     >
                       Clear
@@ -373,7 +357,7 @@ export function CompareDrawer({
         <div className="flex justify-end px-6 py-4 border-t border-hairline bg-surface-soft shrink-0">
           <button
             type="button"
-            className="px-4 py-2 bg-surface text-slate border border-hairline rounded-lg text-xs font-medium hover:bg-hairline transition-colors cursor-pointer"
+            className="px-4 py-2 bg-surface text-slate border border-hairline rounded-full text-xs font-medium hover:bg-hairline transition-colors cursor-pointer"
             onClick={onClose}
           >
             Close Comparison

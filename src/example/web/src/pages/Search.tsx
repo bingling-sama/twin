@@ -49,17 +49,17 @@ export default function Search() {
   const [previewExtraMeta, setPreviewExtraMeta] = useState<{ label: string; value: string }[]>([]);
 
   const fileRef = useRef<HTMLInputElement>(null);
-  const autoSearchAbortRef = useRef<AbortController | null>(null);
-  const autoSearchSeqRef = useRef<number>(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef<number>(0);
 
   const executeAssetSearch = useCallback(
     async (asset: AssetRef) => {
-      if (autoSearchAbortRef.current) {
-        autoSearchAbortRef.current.abort();
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
       }
       const controller = new AbortController();
-      autoSearchAbortRef.current = controller;
-      const seq = ++autoSearchSeqRef.current;
+      searchAbortRef.current = controller;
+      const seq = ++searchSeqRef.current;
 
       setLoading(true);
       setError(null);
@@ -73,21 +73,21 @@ export default function Search() {
         const mime = blob.type || "image/png";
         const newFile = new File([blob], asset.filename, { type: mime });
 
-        if (seq !== autoSearchSeqRef.current) return;
+        if (seq !== searchSeqRef.current) return;
         setQueryFile(newFile, asset);
         setSearchMode("image");
 
         const searchRes = await searchImage(newFile, controller.signal);
-        if (seq === autoSearchSeqRef.current) {
+        if (seq === searchSeqRef.current) {
           setImageResults(searchRes);
           setActiveResultMode("image");
         }
       } catch (err) {
-        if (seq === autoSearchSeqRef.current && !isAbortError(err)) {
+        if (seq === searchSeqRef.current && !isAbortError(err)) {
           setError(getErrorMessage(err));
         }
       } finally {
-        if (seq === autoSearchSeqRef.current) {
+        if (seq === searchSeqRef.current) {
           setLoading(false);
         }
       }
@@ -95,16 +95,19 @@ export default function Search() {
     [setQueryFile, setSearchMode, setImageResults, setActiveResultMode]
   );
 
-  // Abort any in-flight auto-search only when Search unmounts (not when pendingAutoSearchAsset clears)
+  // Abort any in-flight search only when Search unmounts (not when pendingAutoSearchAsset clears)
   useEffect(() => {
+    const seqRef = searchSeqRef;
     return () => {
-      autoSearchSeqRef.current++;
-      if (autoSearchAbortRef.current) {
-        autoSearchAbortRef.current.abort();
-        autoSearchAbortRef.current = null;
+      seqRef.current++;
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
+        searchAbortRef.current = null;
       }
     };
   }, []);
+
+  const closePreviewModal = useCallback(() => setPreviewModalAsset(null), []);
 
   // Handle pending auto-search asset (from Discover / Preview / Compare `"以此图搜索"`)
   useEffect(() => {
@@ -147,36 +150,62 @@ export default function Search() {
         setError("Select an image first.");
         return;
       }
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const seq = ++searchSeqRef.current;
+
       setLoading(true);
       setError(null);
       setImageResults(null);
       setTextResults(null);
       try {
-        const res = await searchImage(file);
-        setImageResults(res);
-        setActiveResultMode("image");
+        const res = await searchImage(file, controller.signal);
+        if (seq === searchSeqRef.current) {
+          setImageResults(res);
+          setActiveResultMode("image");
+        }
       } catch (err) {
-        setError(getErrorMessage(err));
+        if (seq === searchSeqRef.current && !isAbortError(err)) {
+          setError(getErrorMessage(err));
+        }
       } finally {
-        setLoading(false);
+        if (seq === searchSeqRef.current) {
+          setLoading(false);
+        }
       }
     } else {
       if (!textPrompt.trim()) {
         setError("Enter a search prompt first.");
         return;
       }
+      if (searchAbortRef.current) {
+        searchAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const seq = ++searchSeqRef.current;
+
       setLoading(true);
       setError(null);
       setImageResults(null);
       setTextResults(null);
       try {
-        const res = await searchText(textPrompt.trim(), 50, textDatasource);
-        setTextResults(res);
-        setActiveResultMode("text");
+        const res = await searchText(textPrompt.trim(), 50, textDatasource, controller.signal);
+        if (seq === searchSeqRef.current) {
+          setTextResults(res);
+          setActiveResultMode("text");
+        }
       } catch (err) {
-        setError(getErrorMessage(err));
+        if (seq === searchSeqRef.current && !isAbortError(err)) {
+          setError(getErrorMessage(err));
+        }
       } finally {
-        setLoading(false);
+        if (seq === searchSeqRef.current) {
+          setLoading(false);
+        }
       }
     }
   }
@@ -531,7 +560,7 @@ export default function Search() {
       <AssetPreviewModal
         asset={previewModalAsset}
         extraMeta={previewExtraMeta}
-        onClose={() => setPreviewModalAsset(null)}
+        onClose={closePreviewModal}
         onAddToCompare={(asset, slot) => {
           if (slot === "reference") setCompareReference(asset);
           else setCompareCandidate(asset);

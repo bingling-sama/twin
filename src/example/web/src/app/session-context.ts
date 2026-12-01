@@ -50,6 +50,7 @@ export interface SessionContextType {
   setActiveResultMode: (mode: "image" | "text") => void;
   queueSearchWithAsset: (asset: AssetRef) => void;
   consumePendingAutoSearch: () => AssetRef | null;
+  invalidateResults: () => void;
 
   compareReference: AssetRef | null;
   compareCandidate: AssetRef | null;

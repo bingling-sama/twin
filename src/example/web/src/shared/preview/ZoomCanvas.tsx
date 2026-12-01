@@ -11,8 +11,6 @@ export interface ZoomCanvasProps {
   onZoomStateChange?: (next: ZoomState) => void;
   pixelated?: boolean;
   background?: "checkerboard" | "surface";
-  showControls?: boolean;
-  className?: string;
 }
 
 const MIN_ZOOM = 0.25;
@@ -23,6 +21,35 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+function computeCenteredZoom(
+  rect: DOMRect | undefined,
+  dims: ImageDimensions | null,
+  targetZoom: number
+): ZoomState {
+  if (!rect || rect.width <= 0 || rect.height <= 0 || !dims || dims.width <= 0 || dims.height <= 0) {
+    return { zoom: targetZoom, pan: { x: 0, y: 0 } };
+  }
+  return {
+    zoom: targetZoom,
+    pan: {
+      x: Math.round((rect.width - dims.width * targetZoom) / 2),
+      y: Math.round((rect.height - dims.height * targetZoom) / 2),
+    },
+  };
+}
+
+function computeFitZoom(rect: DOMRect | undefined, dims: ImageDimensions | null): ZoomState {
+  if (!rect || rect.width <= 0 || rect.height <= 0 || !dims || dims.width <= 0 || dims.height <= 0) {
+    return { zoom: 1, pan: { x: 0, y: 0 } };
+  }
+  const pad = 24;
+  const availW = Math.max(32, rect.width - pad);
+  const availH = Math.max(32, rect.height - pad);
+  const rawZoom = Math.min(availW / dims.width, availH / dims.height);
+  const fitZoom = clamp(Number(rawZoom.toFixed(2)), MIN_ZOOM, MAX_ZOOM);
+  return computeCenteredZoom(rect, dims, fitZoom);
+}
+
 export function ZoomCanvas({
   src,
   alt,
@@ -31,8 +58,6 @@ export function ZoomCanvas({
   onZoomStateChange,
   pixelated = true,
   background = "checkerboard",
-  showControls = true,
-  className = "",
 }: ZoomCanvasProps) {
   const [internalZoomState, setInternalZoomState] = useState<ZoomState>({
     zoom: 1,
@@ -58,6 +83,7 @@ export function ZoomCanvas({
   const [dragging, setDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [erroredSrc, setErroredSrc] = useState<string | null>(null);
+  const [naturalDims, setNaturalDims] = useState<ImageDimensions | null>(null);
   const hasError = erroredSrc === src;
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -67,7 +93,7 @@ export function ZoomCanvas({
       const ratio = z / zoom;
       updateZoomState((p) => {
         const rect = containerRef.current?.getBoundingClientRect();
-        return rect
+        return rect && rect.width > 0 && rect.height > 0
           ? {
               zoom: z,
               pan: {
@@ -98,7 +124,7 @@ export function ZoomCanvas({
   }, [zoom, zoomTo]);
 
   function onMouseDown(e: RMouseEvent) {
-    if (zoom <= 1) return;
+    if (zoom <= 0.25) return;
     setDragging(true);
     setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
   }
@@ -117,8 +143,14 @@ export function ZoomCanvas({
 
   function onLoad(e: React.SyntheticEvent<HTMLImageElement>) {
     const img = e.currentTarget;
+    const dims = { width: img.naturalWidth, height: img.naturalHeight };
     setErroredSrc(null);
-    onMeta?.({ width: img.naturalWidth, height: img.naturalHeight });
+    setNaturalDims(dims);
+    onMeta?.(dims);
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0 && zoom === 1 && pan.x === 0 && pan.y === 0) {
+      updateZoomState(computeFitZoom(rect, dims));
+    }
   }
 
   function onError() {
@@ -128,76 +160,77 @@ export function ZoomCanvas({
   const [bgMode, setBgMode] = useState<"checkerboard" | "surface">(background);
   const [isPix, setIsPix] = useState<boolean>(pixelated);
 
-  const cursor = zoom > 1 ? (dragging ? "grabbing" : "grab") : "zoom-in";
+  const cursor = dragging ? "grabbing" : "grab";
   const btnCls =
-    "text-ink px-2 py-1 rounded-full text-xs font-medium min-w-[28px] text-center cursor-pointer bg-surface hover:bg-hairline border border-hairline disabled:opacity-30 disabled:cursor-default transition-colors";
+    "text-ink px-2.5 py-1 rounded-full text-xs font-medium min-w-[28px] text-center cursor-pointer bg-surface hover:bg-hairline border border-hairline disabled:opacity-30 disabled:cursor-default transition-colors";
 
   return (
-    <div className={`flex flex-col min-h-0 ${className}`}>
-      {showControls && (
-        <div className="flex items-center gap-1.5 py-1.5 px-2 bg-surface-soft border-b border-hairline shrink-0 flex-wrap">
-          <button
-            type="button"
-            aria-label="Zoom out"
-            className={btnCls}
-            onClick={() => zoomTo(zoom - ZOOM_STEP)}
-            disabled={zoom <= MIN_ZOOM}
-          >
-            −
-          </button>
-          <span className="font-mono text-xs text-slate min-w-[42px] text-center select-none">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            aria-label="Zoom in"
-            className={btnCls}
-            onClick={() => zoomTo(zoom + ZOOM_STEP)}
-            disabled={zoom >= MAX_ZOOM}
-          >
-            +
-          </button>
-          <div className="h-4 w-px bg-hairline mx-1" />
-          <button
-            type="button"
-            aria-label="Fit view"
-            className={btnCls}
-            onClick={() => updateZoomState({ zoom: 1, pan: { x: 0, y: 0 } })}
-            disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
-          >
-            Fit
-          </button>
-          <button
-            type="button"
-            aria-label="Actual size 1:1"
-            className={btnCls}
-            onClick={() => zoomTo(1)}
-          >
-            1:1
-          </button>
-          <div className="h-4 w-px bg-hairline mx-1" />
-          <button
-            type="button"
-            aria-label="Toggle background pattern"
-            className={btnCls}
-            onClick={() => setBgMode((m) => (m === "checkerboard" ? "surface" : "checkerboard"))}
-          >
-            {bgMode === "checkerboard" ? "Checker" : "Solid"}
-          </button>
-          <button
-            type="button"
-            aria-label="Toggle pixelated rendering"
-            className={`${btnCls} ${isPix ? "bg-brand-green-soft text-brand-green-dark border-brand-green-mid" : ""}`}
-            onClick={() => setIsPix((p) => !p)}
-          >
-            Pixel
-          </button>
-        </div>
-      )}
+    <div className="flex flex-col flex-1 min-h-0">
+      <div className="flex items-center gap-1.5 py-1.5 px-2 bg-surface-soft border-b border-hairline shrink-0 flex-wrap">
+        <button
+          type="button"
+          aria-label="Zoom out"
+          className={btnCls}
+          onClick={() => zoomTo(zoom - ZOOM_STEP)}
+          disabled={zoom <= MIN_ZOOM}
+        >
+          −
+        </button>
+        <span className="font-mono text-xs text-slate min-w-[42px] text-center select-none">
+          {Math.round(zoom * 100)}%
+        </span>
+        <button
+          type="button"
+          aria-label="Zoom in"
+          className={btnCls}
+          onClick={() => zoomTo(zoom + ZOOM_STEP)}
+          disabled={zoom >= MAX_ZOOM}
+        >
+          +
+        </button>
+        <div className="h-4 w-px bg-hairline mx-1" />
+        <button
+          type="button"
+          aria-label="Fit view"
+          className={btnCls}
+          onClick={() =>
+            updateZoomState(computeFitZoom(containerRef.current?.getBoundingClientRect(), naturalDims))
+          }
+        >
+          Fit
+        </button>
+        <button
+          type="button"
+          aria-label="Actual size 1:1"
+          className={btnCls}
+          onClick={() =>
+            updateZoomState(computeCenteredZoom(containerRef.current?.getBoundingClientRect(), naturalDims, 1))
+          }
+        >
+          1:1
+        </button>
+        <div className="h-4 w-px bg-hairline mx-1" />
+        <button
+          type="button"
+          aria-label="Toggle background pattern"
+          className={btnCls}
+          onClick={() => setBgMode((m) => (m === "checkerboard" ? "surface" : "checkerboard"))}
+        >
+          {bgMode === "checkerboard" ? "Checker" : "Solid"}
+        </button>
+        <button
+          type="button"
+          aria-label="Toggle pixelated rendering"
+          className={`${btnCls} ${isPix ? "bg-brand-green-soft text-brand-green-dark border-brand-green-mid" : ""}`}
+          onClick={() => setIsPix((p) => !p)}
+        >
+          Pixel
+        </button>
+      </div>
 
       <div
         ref={containerRef}
-        className={`flex-1 overflow-hidden relative rounded-b-lg min-h-[240px] flex items-center justify-center select-none ${
+        className={`flex-1 overflow-hidden relative rounded-b-lg min-h-[240px] select-none ${
           bgMode === "checkerboard" ? "bg-checkerboard" : "bg-surface"
         }`}
         onMouseDown={onMouseDown}
@@ -206,7 +239,7 @@ export function ZoomCanvas({
         onMouseLeave={onMouseUp}
       >
         {hasError ? (
-          <div className="flex flex-col items-center justify-center p-6 text-center text-danger">
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-danger">
             <svg className="w-10 h-10 mb-2 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
             </svg>
@@ -220,7 +253,7 @@ export function ZoomCanvas({
             onLoad={onLoad}
             onError={onError}
             draggable={false}
-            className={`absolute origin-top-left select-none max-w-none ${isPix ? "pixelated" : ""}`}
+            className={`absolute top-0 left-0 origin-top-left select-none max-w-none ${isPix ? "pixelated" : ""}`}
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               cursor,

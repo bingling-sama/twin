@@ -87,8 +87,13 @@ export interface TextSearchResponse {
   query_time_ms: number;
 }
 
-export async function searchText(query: string, k = 50, datasource: DatasourceType = "skin"): Promise<TextSearchResponse> {
-  const { data } = await api.post<TextSearchResponse>("/search/text", { query, k, datasource });
+export async function searchText(
+  query: string,
+  k = 50,
+  datasource: DatasourceType = "skin",
+  signal?: AbortSignal
+): Promise<TextSearchResponse> {
+  const { data } = await api.post<TextSearchResponse>("/search/text", { query, k, datasource }, { signal });
   return data;
 }
 

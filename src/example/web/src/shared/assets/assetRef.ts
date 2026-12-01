@@ -1,7 +1,10 @@
-export type AssetDatasource = "skin" | "cape";
+import { imageUrl, type DatasourceType } from "../api/twin";
+
+export type AssetDatasource = DatasourceType;
 
 export interface AssetPairMetrics {
   source: "discover";
+  seedId?: number;
   seedFilename: string;
   dhashDistance?: number;
   phashDistance?: number;
@@ -21,32 +24,25 @@ export interface AssetRef {
 }
 
 /**
- * Returns a unique key string for an asset reference.
+ * Generates a unique identity key for an asset across datasources.
  */
 export function assetKey(ref: Pick<AssetRef, "datasource" | "filename" | "id">): string {
   return `${ref.datasource}:${ref.filename}:${ref.id ?? "na"}`;
 }
 
 /**
- * Returns the API image URL for an asset reference.
+ * Resolves the safe, datasource-qualified backend image URL for an AssetRef.
  */
 export function assetImageUrl(ref: Pick<AssetRef, "filename" | "datasource" | "id">): string {
-  return `/api/v1/images/${encodeURIComponent(ref.filename)}?datasource=${encodeURIComponent(ref.datasource)}${
-    ref.id !== undefined ? `&id=${ref.id}` : ""
-  }`;
+  return imageUrl(ref.filename, { datasource: ref.datasource, id: ref.id });
 }
 
 /**
- * Compares two asset references for equality by datasource, filename, and id (when both defined).
+ * Compares two AssetRefs by datasource, filename, and id (when both defined).
  */
 export function isSameAsset(a: AssetRef | null, b: AssetRef | null): boolean {
-  if (a === b) return true;
   if (!a || !b) return false;
-  if (a.datasource !== b.datasource || a.filename !== b.filename) {
-    return false;
-  }
-  if (a.id !== undefined && b.id !== undefined) {
-    return a.id === b.id;
-  }
+  if (a.datasource !== b.datasource || a.filename !== b.filename) return false;
+  if (a.id !== undefined && b.id !== undefined && a.id !== b.id) return false;
   return true;
 }

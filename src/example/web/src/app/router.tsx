@@ -45,7 +45,7 @@ function NavigationHeader() {
             onClick={() => setCompareOpen(true)}
             className="sm:hidden px-3 py-1.5 bg-surface border border-hairline rounded-full text-xs font-semibold text-ink flex items-center gap-1.5 cursor-pointer hover:bg-hairline transition-colors shadow-xs"
           >
-            <span className="w-2 h-2 rounded-full bg-brand-green animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-brand-green" />
             <span>对比 ({compareCount}/2)</span>
           </button>
         </div>

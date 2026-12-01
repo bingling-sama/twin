@@ -145,17 +145,31 @@ export function SessionProvider({ children }: SessionProviderProps) {
   }, []);
 
   const swapCompare = useCallback(() => {
-    setCompareReference((prevRef) => {
-      const prevCand = compareCandidate;
-      setCompareCandidate(prevRef);
-      return prevCand;
-    });
-  }, [compareCandidate]);
+    setCompareReference(compareCandidate);
+    setCompareCandidate(compareReference);
+  }, [compareReference, compareCandidate]);
 
   const clearCompare = useCallback(() => {
     setCompareReference(null);
     setCompareCandidate(null);
     setCompareOpen(false);
+  }, []);
+
+  const invalidateResults = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    requestIdRef.current++;
+    setLoading(false);
+    setResult(null);
+    setLastRunParams(null);
+    setClientElapsedMs(null);
+    setRanAt(null);
+    setImageResults(null);
+    setTextResults(null);
+    setSourceAsset(null);
+    setPendingAutoSearchAsset(null);
   }, []);
 
   // Cleanup on unmount
@@ -204,6 +218,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       setActiveResultMode,
       queueSearchWithAsset,
       consumePendingAutoSearch,
+      invalidateResults,
 
       compareReference,
       compareCandidate,
@@ -240,6 +255,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
       setQueryFile,
       queueSearchWithAsset,
       consumePendingAutoSearch,
+      invalidateResults,
       compareReference,
       compareCandidate,
       compareOpen,

@@ -18,8 +18,10 @@ import {
   type IndexStatus,
   type BatchIndexResult,
 } from "../api/twin";
+import { useSession } from "../app/session-context";
 
 export default function Manage() {
+  const { invalidateResults } = useSession();
   const [health, setHealth] = useState<HealthData | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [result, setResult] = useState<IndexStatus | BatchIndexResult | { status: string; [key: string]: unknown } | null>(null);
@@ -183,7 +185,11 @@ export default function Manage() {
   async function handleClear() {
     if (!confirm("Clear the entire index? This cannot be undone.")) return;
     setLoading(true); setError(null); setResult(null);
-    try { setResult(await clearIndex()); refreshHealth(); }
+    try {
+      setResult(await clearIndex());
+      invalidateResults();
+      refreshHealth();
+    }
     catch (e: any) { setError(e.response?.data?.detail ?? e.message); }
     finally { setLoading(false); }
   }
@@ -217,6 +223,7 @@ export default function Manage() {
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
       setConfig(updated);
       setResult({ status: "switched", index_type: updated.faiss_index_type, elapsed_s: elapsed });
+      invalidateResults();
       refreshHealth();
     }
     catch (e: any) { setError(e.response?.data?.detail ?? e.message); }
