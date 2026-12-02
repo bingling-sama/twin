@@ -61,6 +61,15 @@ export default function Manage() {
     return () => { active = false; };
   }, []);
 
+  // Poll /health while embedding backfill is active so progress banner clears cleanly
+  useEffect(() => {
+    if (!health?.backfill_running && (health?.pending_embeddings ?? 0) === 0) return;
+    const timer = window.setInterval(() => {
+      void refreshHealth();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [health?.backfill_running, health?.pending_embeddings]);
+
   // SSE: sync status stream (connects when sync might be running)
   useEffect(() => {
     if (!syncStatus?.running && !rebuilding) return; // only connect when something is happening
@@ -231,6 +240,8 @@ export default function Manage() {
   }
 
   const count = health ? health.indexed_count.toLocaleString() : "—";
+  const textSearchDisabled = health?.text_search_enabled === false;
+  const requiresTextSearchTitle = "Requires TWIN_ENABLE_TEXT_SEARCH=true";
 
   // Shared stat-label style
   const labelCls = "text-[11px] font-medium text-stone uppercase tracking-wider";
@@ -318,7 +329,7 @@ export default function Manage() {
         <div className={cardCls}>
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-xs font-semibold text-slate uppercase tracking-wider">CLIP Model</h3>
-            {health && health.text_search_enabled === false && (
+            {health && textSearchDisabled && (
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-surface border border-hairline text-stone">
                 TWIN_ENABLE_TEXT_SEARCH=false
               </span>
@@ -328,7 +339,7 @@ export default function Manage() {
             <div className="flex justify-between items-center">
               <span className={labelCls}>Status</span>
               <span className="flex items-center gap-1.5">
-                {health?.text_search_enabled === false ? (
+                {textSearchDisabled ? (
                   <>
                     <span className="w-2 h-2 rounded-full inline-block bg-stone/50" />
                     <span className={valueCls}>Disabled</span>
@@ -375,8 +386,8 @@ export default function Manage() {
                 className="border border-hairline-strong rounded text-xs font-mono px-2 py-1 bg-white text-ink cursor-pointer disabled:opacity-50"
                 value={config?.faiss_index_type || ""}
                 onChange={(e) => handleSwitchType(e.target.value)}
-                disabled={rebuilding || training || !!saving || health?.text_search_enabled === false}
-                title={health?.text_search_enabled === false ? "Requires TWIN_ENABLE_TEXT_SEARCH=true" : "Switch Faiss float index type"}
+                disabled={rebuilding || training || !!saving || textSearchDisabled}
+                title={textSearchDisabled ? requiresTextSearchTitle : "Switch Faiss float index type"}
               >
                 <option value="flat">flat</option>
                 <option value="ivf_flat">ivf_flat</option>
@@ -389,10 +400,10 @@ export default function Manage() {
               <button
                 className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${health?.faiss_gpu_enabled ? "bg-brand-green" : "bg-gray-300"}`}
                 onClick={handleToggleGpu}
-                disabled={!!saving || health?.text_search_enabled === false || health?.index_type?.includes("HNSW")}
+                disabled={!!saving || textSearchDisabled || health?.index_type?.includes("HNSW")}
                 title={
-                  health?.text_search_enabled === false
-                    ? "Requires TWIN_ENABLE_TEXT_SEARCH=true"
+                  textSearchDisabled
+                    ? requiresTextSearchTitle
                     : health?.index_type?.includes("HNSW")
                     ? "HNSW is CPU-only"
                     : health?.faiss_gpu_enabled
@@ -652,8 +663,8 @@ export default function Manage() {
         <button
           className="border border-hairline-strong text-ink px-[22px] py-2.5 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-50"
           onClick={handleTrain}
-          disabled={training || rebuilding || health?.text_search_enabled === false}
-          title={health?.text_search_enabled === false ? "Requires TWIN_ENABLE_TEXT_SEARCH=true" : undefined}
+          disabled={training || rebuilding || textSearchDisabled}
+          title={textSearchDisabled ? requiresTextSearchTitle : undefined}
         >
           {training ? "Training..." : "Train IVF"}
         </button>

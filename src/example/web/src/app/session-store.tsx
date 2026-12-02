@@ -91,7 +91,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
 
   // ── Deployment Capabilities ─────────────────────────────────────────
   const [textSearchEnabled, setTextSearchEnabled] = useState<boolean>(false);
-  const [healthLoaded, setHealthLoaded] = useState<boolean>(false);
 
   // ── Search State ────────────────────────────────────────────────────
   const [searchMode, setSearchModeState] = useState<"image" | "text">("image");
@@ -113,7 +112,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
         if (!active) return;
         const enabled = Boolean(h.text_search_enabled);
         setTextSearchEnabled(enabled);
-        setHealthLoaded(true);
         if (!enabled) {
           setSearchModeState("image");
         }
@@ -121,7 +119,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
       .catch(() => {
         if (active) {
           setTextSearchEnabled(false);
-          setHealthLoaded(true);
         }
       });
     return () => {
@@ -237,7 +234,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
       error,
       aborted,
       textSearchEnabled,
-      healthLoaded,
       setDiscoverParams,
       runDiscover,
       cancelDiscover,
@@ -283,7 +279,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
       error,
       aborted,
       textSearchEnabled,
-      healthLoaded,
       setDiscoverParams,
       runDiscover,
       cancelDiscover,
