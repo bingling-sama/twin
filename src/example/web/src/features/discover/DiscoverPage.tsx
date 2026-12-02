@@ -1,13 +1,14 @@
 import React, { useState, useCallback } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useSession } from "../../app/session-context";
-import { DatasourceType, DiscoveryMode, SeedStrategy, SimilarBatchItem, DiscoveredMemberItem } from "../../shared/api/twin";
+import { DatasourceType, SeedStrategy, SimilarBatchItem, DiscoveredMemberItem } from "../../shared/api/twin";
 import { AssetRef, assetImageUrl } from "../../shared/assets/assetRef";
 import { AssetPreviewModal } from "../../shared/preview/AssetPreviewModal";
 import BatchDetailModal from "./BatchDetailModal";
 import { buildDiscoverJsonExport, buildDiscoverCsvExport, triggerDownload } from "./exportDiscover";
 import {
   DISCOVER_BOUNDS,
+  DISCOVER_THRESHOLD_PRESETS,
   parseDiscoverSearchParams,
   validateDiscoverForm,
 } from "./discoverConfig";
@@ -39,7 +40,8 @@ export default function DiscoverPage() {
 
   // Local form inputs state for controlled editing & validation before submitting
   const [datasource, setDatasource] = useState<DatasourceType>(initialParams.datasource);
-  const [mode, setMode] = useState<DiscoveryMode>(initialParams.mode);
+  const [maxDiffRatioStr, setMaxDiffRatioStr] = useState<string>(String(initialParams.max_diff_ratio));
+  const [maxHammingStr, setMaxHammingStr] = useState<string>(String(initialParams.max_hamming));
   const [maxBatchesStr, setMaxBatchesStr] = useState<string>(String(initialParams.max_batches));
   const [batchSizeStr, setBatchSizeStr] = useState<string>(String(initialParams.batch_size));
   const [maxProbesStr, setMaxProbesStr] = useState<string>(String(initialParams.max_probes));
@@ -52,7 +54,8 @@ export default function DiscoverPage() {
     setSyncedSearchStr(searchParamsStr);
     const parsed = parseDiscoverSearchParams(searchParams, params);
     setDatasource(parsed.datasource);
-    setMode(parsed.mode);
+    setMaxDiffRatioStr(String(parsed.max_diff_ratio));
+    setMaxHammingStr(String(parsed.max_hamming));
     setMaxBatchesStr(String(parsed.max_batches));
     setBatchSizeStr(String(parsed.batch_size));
     setMaxProbesStr(String(parsed.max_probes));
@@ -90,7 +93,8 @@ export default function DiscoverPage() {
 
     const validated = validateDiscoverForm({
       datasource,
-      mode,
+      maxDiffRatioStr,
+      maxHammingStr,
       maxBatchesStr,
       batchSizeStr,
       maxProbesStr,
@@ -106,7 +110,8 @@ export default function DiscoverPage() {
     setDiscoverParams(nextParams);
     const nextSearch = {
       datasource: nextParams.datasource,
-      mode: nextParams.mode,
+      max_diff_ratio: String(nextParams.max_diff_ratio),
+      max_hamming: String(nextParams.max_hamming),
       max_batches: String(nextParams.max_batches),
       batch_size: String(nextParams.batch_size),
       max_probes: String(nextParams.max_probes),
@@ -124,7 +129,12 @@ export default function DiscoverPage() {
       exportedAt: new Date().toISOString(),
       clientElapsedMs,
     });
-    triggerDownload(`discover_${params.datasource}_${params.mode}_${Date.now()}.json`, jsonStr, "application/json");
+    const diffTag = String(params.max_diff_ratio).replace(".", "_");
+    triggerDownload(
+      `discover_${params.datasource}_d${diffTag}_h${params.max_hamming}_${Date.now()}.json`,
+      jsonStr,
+      "application/json"
+    );
   };
 
   const handleExportCsv = () => {
@@ -132,7 +142,12 @@ export default function DiscoverPage() {
     const csvStr = buildDiscoverCsvExport(result, params, {
       exportedAt: new Date().toISOString(),
     });
-    triggerDownload(`discover_${params.datasource}_${params.mode}_${Date.now()}.csv`, csvStr, "text/csv;charset=utf-8;");
+    const diffTag = String(params.max_diff_ratio).replace(".", "_");
+    triggerDownload(
+      `discover_${params.datasource}_d${diffTag}_h${params.max_hamming}_${Date.now()}.csv`,
+      csvStr,
+      "text/csv;charset=utf-8;"
+    );
   };
 
   const handleCompareWithSeed = (seed: DiscoveredMemberItem, member: DiscoveredMemberItem) => {
@@ -166,13 +181,23 @@ export default function DiscoverPage() {
     if (!lastRunParams) return false;
     return (
       lastRunParams.datasource !== datasource ||
-      lastRunParams.mode !== mode ||
+      String(lastRunParams.max_diff_ratio) !== maxDiffRatioStr.trim() ||
+      String(lastRunParams.max_hamming) !== maxHammingStr.trim() ||
       String(lastRunParams.max_batches) !== maxBatchesStr.trim() ||
       String(lastRunParams.batch_size) !== batchSizeStr.trim() ||
       String(lastRunParams.max_probes) !== maxProbesStr.trim() ||
       lastRunParams.seed_strategy !== seedStrategy
     );
-  }, [lastRunParams, datasource, mode, maxBatchesStr, batchSizeStr, maxProbesStr, seedStrategy]);
+  }, [
+    lastRunParams,
+    datasource,
+    maxDiffRatioStr,
+    maxHammingStr,
+    maxBatchesStr,
+    batchSizeStr,
+    maxProbesStr,
+    seedStrategy,
+  ]);
 
   return (
     <div className="min-h-screen bg-surface p-6 flex flex-col gap-6 max-w-[1400px] mx-auto">
@@ -236,33 +261,53 @@ export default function DiscoverPage() {
               </div>
             </div>
 
-            {/* Mode selector */}
+            {/* Max Diff Ratio Input */}
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-stone">模式 (Mode)</label>
-              <div className="flex rounded-lg overflow-hidden border border-hairline bg-surface p-0.5">
-                <button
-                  type="button"
-                  className={`flex-1 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                    mode === "confirmed" ? "bg-white text-ink shadow-xs" : "text-stone hover:text-slate"
-                  }`}
-                  onClick={() => setMode("confirmed")}
-                >
-                  Confirmed (严格重复)
-                </button>
-                <button
-                  type="button"
-                  className={`flex-1 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                    mode === "variants" ? "bg-white text-ink shadow-xs" : "text-stone hover:text-slate"
-                  }`}
-                  onClick={() => setMode("variants")}
-                >
-                  Variants (变体探索)
-                </button>
-              </div>
+              <label
+                htmlFor="discover-max-diff-ratio"
+                className="text-xs font-semibold uppercase tracking-wider text-stone flex items-center justify-between gap-2"
+              >
+                <span>最大差异比 (max_diff_ratio)</span>
+                <span className="font-mono text-[11px] text-slate lowercase">
+                  {Number.isFinite(Number(maxDiffRatioStr)) && maxDiffRatioStr.trim() !== ""
+                    ? `${Math.round(Number(maxDiffRatioStr) * 100)}%`
+                    : "0..1"}
+                </span>
+              </label>
+              <input
+                id="discover-max-diff-ratio"
+                type="number"
+                step={DISCOVER_BOUNDS.max_diff_ratio.step}
+                min={DISCOVER_BOUNDS.max_diff_ratio.min}
+                max={DISCOVER_BOUNDS.max_diff_ratio.max}
+                value={maxDiffRatioStr}
+                onChange={(e) => setMaxDiffRatioStr(e.target.value)}
+                className="bg-surface border border-hairline rounded-lg px-3 py-2 text-xs font-mono text-ink focus:outline-none focus:border-brand-green focus:bg-white"
+              />
+            </div>
+
+            {/* Max Hamming Distance Input */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="discover-max-hamming"
+                className="text-xs font-semibold uppercase tracking-wider text-stone flex items-center justify-between gap-2"
+              >
+                <span>pHash 召回半径 (max_hamming)</span>
+                <span className="font-mono text-[11px] text-slate">0..64 bits</span>
+              </label>
+              <input
+                id="discover-max-hamming"
+                type="number"
+                min={DISCOVER_BOUNDS.max_hamming.min}
+                max={DISCOVER_BOUNDS.max_hamming.max}
+                value={maxHammingStr}
+                onChange={(e) => setMaxHammingStr(e.target.value)}
+                className="bg-surface border border-hairline rounded-lg px-3 py-2 text-xs font-mono text-ink focus:outline-none focus:border-brand-green focus:bg-white"
+              />
             </div>
 
             {/* Primary Action Buttons */}
-            <div className="flex items-center gap-2.5 lg:col-span-2">
+            <div className="flex items-center gap-2.5">
               <button
                 type="submit"
                 disabled={loading}
@@ -299,6 +344,38 @@ export default function DiscoverPage() {
                 {showAdvanced ? "收起高级参数" : "高级参数"}
               </button>
             </div>
+          </div>
+
+          {/* Threshold Presets & Latency Hint */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-stone">阈值参考填充:</span>
+              {DISCOVER_THRESHOLD_PRESETS.map((preset) => {
+                const active =
+                  Number(maxDiffRatioStr) === preset.max_diff_ratio &&
+                  Number(maxHammingStr) === preset.max_hamming;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setMaxDiffRatioStr(String(preset.max_diff_ratio));
+                      setMaxHammingStr(String(preset.max_hamming));
+                    }}
+                    className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-brand-green/20 border-brand-green text-brand-green-dark font-semibold"
+                        : "bg-surface border-hairline text-slate hover:bg-hairline/60"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[11px] text-stone">
+              提示：调高差异比不增加校验量；放大 pHash 半径会倍增候选校验数与耗时。
+            </span>
           </div>
 
           {/* Validation Error Banner */}
@@ -415,7 +492,7 @@ export default function DiscoverPage() {
             <span><strong>上次运行结果</strong>（当前参数已修改，与上次运行快照不一致）。</span>
             {lastRunParams && (
               <div className="text-[11px] text-stone mt-0.5 font-mono">
-                上次参数: datasource={lastRunParams.datasource}, mode={lastRunParams.mode}, max_batches={lastRunParams.max_batches}, batch_size={lastRunParams.batch_size}, max_probes={lastRunParams.max_probes}
+                上次参数: datasource={lastRunParams.datasource}, max_diff_ratio={lastRunParams.max_diff_ratio}, max_hamming={lastRunParams.max_hamming}, max_batches={lastRunParams.max_batches}, batch_size={lastRunParams.batch_size}, max_probes={lastRunParams.max_probes}
               </div>
             )}
           </div>
@@ -438,7 +515,7 @@ export default function DiscoverPage() {
           </div>
           <h2 className="text-sm font-semibold text-ink">尚无探索结果</h2>
           <p className="text-xs text-stone max-w-md leading-relaxed">
-            Seedless 发现不需要上传任何图片。选择数据源与探测模式后点击上方「开始发现」，系统将自动抽样并探测高相似图组。
+            Seedless 发现不需要上传任何图片。选择数据源并设定像素差异比与召回半径阈值后点击上方「开始发现」，系统将自动抽样并探测相似图组。
           </p>
         </div>
       )}
@@ -449,7 +526,7 @@ export default function DiscoverPage() {
             本次探测未发现满足条件的分组（共探测 {result.total_probes} 次）
           </div>
           <p className="text-xs text-stone max-w-lg leading-relaxed">
-            建议：尝试切换模式（例如从严格重复切至变体探索）、增加 <code className="font-mono bg-surface px-1 py-0.5 rounded text-slate">max_probes</code> 预算，或前往 <a href="/library" onClick={(e) => { e.preventDefault(); navigate("/library"); }} className="text-brand-green-dark underline font-medium">/library</a> 确认索引库是否有足够数据。
+            建议：适当调高 <code className="font-mono bg-surface px-1 py-0.5 rounded text-slate">max_diff_ratio</code> / <code className="font-mono bg-surface px-1 py-0.5 rounded text-slate">max_hamming</code> 阈值、增加 <code className="font-mono bg-surface px-1 py-0.5 rounded text-slate">max_probes</code> 预算，或前往 <a href="/library" onClick={(e) => { e.preventDefault(); navigate("/library"); }} className="text-brand-green-dark underline font-medium">/library</a> 确认索引库是否有足够数据。
           </p>
         </div>
       )}
@@ -482,7 +559,7 @@ export default function DiscoverPage() {
                 </div>
                 {lastRunParams && (
                   <div className="text-[11px] text-stone mt-1 font-mono">
-                    运行参数: datasource={lastRunParams.datasource}, mode={lastRunParams.mode}, max_batches={lastRunParams.max_batches}, batch_size={lastRunParams.batch_size}, max_probes={lastRunParams.max_probes}, seed_strategy={lastRunParams.seed_strategy}
+                    运行参数: datasource={lastRunParams.datasource}, max_diff_ratio={lastRunParams.max_diff_ratio}, max_hamming={lastRunParams.max_hamming}, max_batches={lastRunParams.max_batches}, batch_size={lastRunParams.batch_size}, max_probes={lastRunParams.max_probes}, seed_strategy={lastRunParams.seed_strategy}
                   </div>
                 )}
               </div>

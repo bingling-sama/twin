@@ -65,8 +65,8 @@ export default function BatchDetailModal({
               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-brand-green/20 text-brand-green-dark uppercase">
                 {batch.datasource}
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface text-slate uppercase border border-hairline">
-                {batch.mode}
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-surface text-slate border border-hairline">
+                max diff: {batch.max_diff_ratio}
               </span>
             </div>
             <p className="text-xs text-stone mt-0.5">
@@ -156,7 +156,7 @@ export default function BatchDetailModal({
                     <tr className="bg-surface-soft border-b border-hairline text-stone uppercase tracking-wider font-semibold">
                       <th className="py-3 px-4">成员图</th>
                       <th className="py-3 px-4">文件名 / 路径</th>
-                      <th className="py-3 px-4">匹配等级</th>
+                      <th className="py-3 px-4">差异判定</th>
                       <th className="py-3 px-4">pHash 距</th>
                       <th className="py-3 px-4">dHash 距</th>
                       <th className="py-3 px-4">差异比</th>
@@ -200,13 +200,18 @@ export default function BatchDetailModal({
                           </td>
                           <td className="py-3 px-4">
                             <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-semibold uppercase ${
+                              title={member.match_level ?? "—"}
+                              className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                                 member.match_level === "confirmed"
                                   ? "bg-brand-green/20 text-brand-green-dark"
                                   : "bg-surface text-slate border border-hairline"
                               }`}
                             >
-                              {member.match_level ?? "—"}
+                              {member.match_level === "confirmed"
+                                ? "高一致 (≤5%)"
+                                : member.match_level === "suspected"
+                                ? "阈值内匹配"
+                                : "—"}
                             </span>
                           </td>
                           <td className="py-3 px-4 font-mono text-slate">

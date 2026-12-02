@@ -11,7 +11,8 @@ import type { AssetRef } from "../shared/assets/assetRef";
 
 export const DEFAULT_DISCOVER_PARAMS: DiscoverParams = {
   datasource: "skin",
-  mode: "confirmed",
+  max_diff_ratio: 0.05,
+  max_hamming: 4,
   max_batches: 5,
   batch_size: 5,
   max_probes: 200,

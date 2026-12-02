@@ -15,13 +15,15 @@ const sampleDiscoverResponse: DiscoverResponse = {
   total_probes: 10,
   query_time_ms: 45,
   datasource: "cape",
-  mode: "variants",
+  mode: null,
+  max_diff_ratio: 0.35,
+  max_hamming: 12,
   batches: [
     {
       batch_id: 1,
       size: 2,
       datasource: "cape",
-      mode: "variants",
+      mode: null,
       max_diff_ratio: 0.12,
       seed: {
         id: 101,
@@ -65,7 +67,7 @@ const twoBatchResponse: DiscoverResponse = {
       batch_id: 2,
       size: 2,
       datasource: "cape",
-      mode: "variants",
+      mode: null,
       max_diff_ratio: 0.02,
       seed: {
         id: 301,
@@ -127,9 +129,16 @@ const sampleSearchResponse: SearchResponse = {
 const server = setupServer(
   http.get("*/api/v1/discover/batches", ({ request }) => {
     const url = new URL(request.url);
-    const mode = (url.searchParams.get("mode") as "confirmed" | "variants") || "variants";
+    const maxDiffRatio = Number(url.searchParams.get("max_diff_ratio") ?? "0.05");
+    const maxHamming = Number(url.searchParams.get("max_hamming") ?? "4");
     const ds = (url.searchParams.get("datasource") as "skin" | "cape") || "cape";
-    return HttpResponse.json({ ...sampleDiscoverResponse, mode, datasource: ds });
+    return HttpResponse.json({
+      ...sampleDiscoverResponse,
+      mode: null,
+      max_diff_ratio: maxDiffRatio,
+      max_hamming: maxHamming,
+      datasource: ds,
+    });
   }),
   http.get("*/api/v1/health", () => HttpResponse.json({ status: "ok", indexed_count: 10 })),
   http.get("*/api/v1/sync/status", () => HttpResponse.json({ running: false })),
@@ -176,9 +185,17 @@ describe("DiscoverPage & Closed-Loop Integration Tests", () => {
       })
     );
 
-    renderApp("/discover?datasource=cape&mode=variants&max_probes=1");
+    renderApp("/discover?datasource=cape&max_diff_ratio=0.15&max_hamming=8&max_probes=1");
 
     expect(screen.getByRole("button", { name: /Cape \(披风\)/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/最大差异比/i)).toHaveValue(0.15);
+    expect(screen.getByLabelText(/pHash 召回半径/i)).toHaveValue(8);
+    expect(requestCount).toBe(0);
+
+    // Preset fills threshold inputs cleanly without auto-running
+    fireEvent.click(screen.getByRole("button", { name: /宽松变体 \(35% \/ H≤12\)/i }));
+    expect(screen.getByLabelText(/最大差异比/i)).toHaveValue(0.35);
+    expect(screen.getByLabelText(/pHash 召回半径/i)).toHaveValue(12);
     expect(requestCount).toBe(0);
 
     window.dispatchEvent(new Event("focus"));
@@ -186,7 +203,7 @@ describe("DiscoverPage & Closed-Loop Integration Tests", () => {
     expect(requestCount).toBe(0);
   });
 
-  it("b) enforces bounds validation and supports max_probes=1", async () => {
+  it("b) enforces bounds validation (including thresholds) and supports max_probes=1", async () => {
     let seenUrl = "";
     let requestCount = 0;
     server.use(
@@ -199,11 +216,30 @@ describe("DiscoverPage & Closed-Loop Integration Tests", () => {
 
     renderApp("/discover?datasource=cape&mode=variants");
 
+    // Legacy ?mode=variants falls back to 0.35 / 12 cleanly
+    const diffInput = screen.getByLabelText(/最大差异比/i);
+    const hammingInput = screen.getByLabelText(/pHash 召回半径/i);
+    expect(diffInput).toHaveValue(0.35);
+    expect(hammingInput).toHaveValue(12);
+
+    const submitBtn = screen.getByRole("button", { name: /开始发现/i });
+
+    fireEvent.change(diffInput, { target: { value: "1.2" } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText(/max_diff_ratio 必须在 0 到 1 之间/i)).toBeInTheDocument();
+    expect(requestCount).toBe(0);
+
+    fireEvent.change(diffInput, { target: { value: "0.2" } });
+    fireEvent.change(hammingInput, { target: { value: "65" } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByText(/max_hamming 必须在 0 到 64 之间/i)).toBeInTheDocument();
+    expect(requestCount).toBe(0);
+
+    fireEvent.change(hammingInput, { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: /高级参数/i }));
     const maxProbesInput = screen.getByLabelText(/最大探测次数/i);
     fireEvent.change(maxProbesInput, { target: { value: "0" } });
 
-    const submitBtn = screen.getByRole("button", { name: /开始发现/i });
     fireEvent.click(submitBtn);
 
     expect(screen.getByText(/max_probes 必须在 1 到 1000 之间/i)).toBeInTheDocument();
@@ -216,8 +252,10 @@ describe("DiscoverPage & Closed-Loop Integration Tests", () => {
       expect(requestCount).toBe(1);
     });
     expect(seenUrl).toContain("datasource=cape");
-    expect(seenUrl).toContain("mode=variants");
+    expect(seenUrl).toContain("max_diff_ratio=0.2");
+    expect(seenUrl).toContain("max_hamming=8");
     expect(seenUrl).toContain("max_probes=1");
+    expect(seenUrl).not.toContain("mode=");
 
     expect(await screen.findByText(/成员仅与代表图验证相似/i)).toBeInTheDocument();
     expect(screen.getByText(/非全库查重完成/i)).toBeInTheDocument();
@@ -333,8 +371,8 @@ describe("DiscoverPage & Closed-Loop Integration Tests", () => {
 
     const initialReqCount = networkRequests;
 
-    // Change mode from default confirmed -> variants
-    fireEvent.click(screen.getByRole("button", { name: /Variants \(变体探索\)/i }));
+    // Change max_diff_ratio threshold preset from default 0.05/4 -> 0.35/12
+    fireEvent.click(screen.getByRole("button", { name: /宽松变体 \(35% \/ H≤12\)/i }));
     expect(screen.getByText(/上次运行结果/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /导出 JSON/i }));

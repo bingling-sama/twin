@@ -39,7 +39,8 @@ describe("exportDiscover utils", () => {
     it("outputs header row and 1 row per member, escaping formula-prefixed filenames", () => {
       const mockParams: DiscoverParams = {
         datasource: "skin",
-        mode: "variants",
+        max_diff_ratio: 0.15,
+        max_hamming: 8,
         max_batches: 5,
         batch_size: 4,
         max_probes: 100,
@@ -51,7 +52,9 @@ describe("exportDiscover utils", () => {
         total_probes: 50,
         query_time_ms: 120,
         datasource: "skin",
-        mode: "variants",
+        mode: null,
+        max_diff_ratio: 0.15,
+        max_hamming: 8,
         stages: {
           recall: { probes_evaluated: 50, candidates_recalled: 2, elapsed_ms: 10 },
           io_load: { images_loaded: 2, elapsed_ms: 5 },
@@ -62,7 +65,7 @@ describe("exportDiscover utils", () => {
             batch_id: 1,
             size: 2,
             datasource: "skin",
-            mode: "variants",
+            mode: null,
             max_diff_ratio: 0.15,
             seed: {
               id: 101,
@@ -100,11 +103,13 @@ describe("exportDiscover utils", () => {
 
       // Check header
       expect(lines[0]).toContain("batch_id");
+      expect(lines[0]).toContain("max_diff_ratio_threshold");
+      expect(lines[0]).toContain("max_hamming_threshold");
       expect(lines[0]).toContain("seed_filename");
       expect(lines[0]).toContain("member_filename");
 
       // Check row values and formula neutralization for =malicious_seed.png and +variant_1.png
-      expect(lines[1]).toContain("1,2,skin");
+      expect(lines[1]).toContain("1,2,skin,0.15,8");
       expect(lines[1]).toContain("'=malicious_seed.png");
       expect(lines[1]).toContain("'+variant_1.png");
       expect(lines[1]).toContain("0.08");
@@ -116,7 +121,8 @@ describe("exportDiscover utils", () => {
     it("produces valid JSON with snapshot_scope, exported_at, params, client_elapsed_ms, and result", () => {
       const mockParams: DiscoverParams = {
         datasource: "cape",
-        mode: "confirmed",
+        max_diff_ratio: 0.05,
+        max_hamming: 4,
         max_batches: 2,
         batch_size: 3,
         max_probes: 50,
@@ -128,7 +134,9 @@ describe("exportDiscover utils", () => {
         total_probes: 50,
         query_time_ms: 85,
         datasource: "cape",
-        mode: "confirmed",
+        mode: null,
+        max_diff_ratio: 0.05,
+        max_hamming: 4,
         batches: [],
         stages: {
           recall: { probes_evaluated: 50, candidates_recalled: 0, elapsed_ms: 50 },

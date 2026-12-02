@@ -335,7 +335,7 @@ export interface DiscoveredMemberItem {
 export interface SimilarBatchItem {
   batch_id: number;
   size: number;
-  mode: DiscoveryMode;
+  mode?: DiscoveryMode | null;
   datasource: DatasourceType;
   seed: DiscoveredMemberItem;
   members: DiscoveredMemberItem[];
@@ -348,15 +348,18 @@ export interface DiscoverResponse {
   total_probes: number;
   query_time_ms: number;
   datasource: DatasourceType;
-  mode: DiscoveryMode;
+  mode?: DiscoveryMode | null;
+  max_diff_ratio?: number;
+  max_hamming?: number;
   stages: DiscoverStages;
 }
 
 export interface DiscoverParams {
   datasource: DatasourceType;
+  max_diff_ratio: number;
+  max_hamming: number;
   max_batches: number;
   batch_size: number;
-  mode: DiscoveryMode;
   max_probes: number;
   seed_strategy: SeedStrategy;
 }
