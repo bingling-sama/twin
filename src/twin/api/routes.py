@@ -517,9 +517,22 @@ def get_discovered_batches(
     ),
     max_batches: int = Query(default=5, ge=1, le=50, description="Max batches to return"),
     batch_size: int = Query(default=5, ge=2, le=20, description="Max cluster size per batch"),
-    mode: DiscoveryMode = Query(
-        default="confirmed",
-        description="Discovery mode ('confirmed' for duplicates, 'variants' for recolors/edits)",
+    max_diff_ratio: float | None = Query(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Max pixel differing ratio [0.0, 1.0] for DiffMask verification",
+    ),
+    max_hamming: int | None = Query(
+        default=None,
+        ge=0,
+        le=64,
+        description="Max 64-bit pHash Hamming distance for binary recall",
+    ),
+    mode: DiscoveryMode | None = Query(
+        default=None,
+        deprecated=True,
+        description="Legacy preset ('confirmed' or 'variants'); prefer max_diff_ratio/max_hamming",
     ),
     max_probes: int = Query(default=200, ge=1, le=1000, description="Max exploration attempts"),
     seed_strategy: SeedStrategy = Query(
@@ -532,6 +545,8 @@ def get_discovered_batches(
         datasource=datasource,
         max_batches=max_batches,
         batch_size=batch_size,
+        max_diff_ratio=max_diff_ratio,
+        max_hamming=max_hamming,
         mode=mode,
         max_probes=max_probes,
         seed_strategy=seed_strategy,

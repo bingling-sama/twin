@@ -236,7 +236,7 @@ class DiscoveredMemberItem(BaseModel):
 class SimilarBatchItem(BaseModel):
     batch_id: int
     size: int
-    mode: DiscoveryMode = "confirmed"
+    mode: DiscoveryMode | None = None
     datasource: DatasourceType = "skin"
     seed: DiscoveredMemberItem
     members: list[DiscoveredMemberItem]
@@ -249,5 +249,7 @@ class DiscoverResponse(BaseModel):
     total_probes: int
     query_time_ms: float
     datasource: DatasourceType = "skin"
-    mode: DiscoveryMode = "confirmed"
+    mode: DiscoveryMode | None = None
+    max_diff_ratio: float = 0.05
+    max_hamming: int = 4
     stages: DiscoverStages = Field(default_factory=DiscoverStages)

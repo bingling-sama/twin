@@ -742,3 +742,85 @@ def test_discover_expands_past_rejected_phash_false_positives(tmp_path):
     batch = res["batches"][0]
     assert batch["seed"]["filename"] == "seed.png"
     assert [m["filename"] for m in batch["members"]] == ["true_match.png"]
+
+
+def test_discover_unified_thresholds_without_mode(tmp_path):
+    """Omitting mode resolves max_diff_ratio + auto-derived max_hamming cleanly."""
+    rng = np.random.default_rng(123)
+    base = np.zeros((64, 64, 4), dtype=np.uint8)
+    for by in range(0, 64, 8):
+        for bx in range(0, 64, 8):
+            base[by : by + 8, bx : bx + 8] = [40, int(rng.integers(50, 220)), 180, 255]
+
+    # Variant with ~12.5% diff (8 rows out of 64 altered)
+    var12 = base.copy()
+    var12[:8, :, :3] = [230, 30, 30]
+
+    _index_skin(Image.fromarray(base, mode="RGBA"), "base_u.png", tmp_path)
+    _index_skin(Image.fromarray(var12, mode="RGBA"), "var12_u.png", tmp_path)
+
+    # Strict 0.05 omits 12.5% variant (mode defaults to None)
+    strict_res = discover_similar_batches(
+        datasource="skin",
+        max_diff_ratio=0.05,
+        seed_strategy="sequential",
+    )
+    assert strict_res["count"] == 0
+    assert strict_res["mode"] is None
+    assert strict_res["max_diff_ratio"] == 0.05
+    assert strict_res["max_hamming"] == 4
+
+    # Raising max_diff_ratio to 0.15 catches it (auto max_hamming=8) without mode split
+    loose_res = discover_similar_batches(
+        datasource="skin",
+        max_diff_ratio=0.15,
+        seed_strategy="sequential",
+    )
+    assert loose_res["count"] == 1
+    assert loose_res["mode"] is None
+    assert loose_res["max_diff_ratio"] == 0.15
+    assert loose_res["max_hamming"] == 8
+    batch = loose_res["batches"][0]
+    assert batch["mode"] is None
+    assert {batch["seed"]["filename"], *[m["filename"] for m in batch["members"]]} == {
+        "base_u.png",
+        "var12_u.png",
+    }
+
+
+def test_discover_api_unified_thresholds_and_bounds(tmp_path, sample_skins):
+    """GET /api/v1/discover/batches accepts max_diff_ratio/max_hamming and validates bounds."""
+    for fname, img in sample_skins.items():
+        _index_skin(img, fname, tmp_path)
+
+    client = TestClient(app)
+
+    res_ok = client.get(
+        "/api/v1/discover/batches?datasource=skin&max_diff_ratio=0.15&max_hamming=6"
+    )
+    assert res_ok.status_code == 200
+    payload = res_ok.json()
+    assert payload["mode"] is None
+    assert payload["max_diff_ratio"] == 0.15
+    assert payload["max_hamming"] == 6
+
+    res_bad_diff = client.get("/api/v1/discover/batches?datasource=skin&max_diff_ratio=1.5")
+    assert res_bad_diff.status_code == 422
+
+    res_bad_hamming = client.get("/api/v1/discover/batches?datasource=skin&max_hamming=65")
+    assert res_bad_hamming.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "err_fragment"),
+    [
+        ({"max_diff_ratio": -0.01}, "max_diff_ratio must be in"),
+        ({"max_diff_ratio": 1.01}, "max_diff_ratio must be in"),
+        ({"max_hamming": -1}, "max_hamming must be in"),
+        ({"max_hamming": 65}, "max_hamming must be in"),
+    ],
+)
+def test_discover_invalid_unified_threshold_bounds(kwargs, err_fragment):
+    """Direct service calls must validate unified threshold bounds loudly."""
+    with pytest.raises(ValueError, match=err_fragment):
+        discover_similar_batches(**kwargs)
