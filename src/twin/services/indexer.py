@@ -278,6 +278,11 @@ class Indexer:
         HNSW indices are CPU-only — GPU is skipped for them.
         """
         with self._lock:
+            if not any(self._vectors_loaded.values()):
+                return {
+                    "status": "skipped",
+                    "reason": "text search is disabled (float vectors not loaded)",
+                }
             total_vectors = sum(
                 idx.ntotal for idx in self._indices.values() if idx is not None
             )
@@ -553,6 +558,77 @@ class Indexer:
                 pass
         return 0
 
+    def _collect_load_candidates(
+        self, datasource: str, include_vectors: bool
+    ) -> list[tuple[str | None, Path, Path]]:
+        """Gather and prioritize disk persistence candidates for *datasource*."""
+        raw: list[tuple[int, int, str | None, Path, Path]] = []
+        seen_metas: set[Path] = set()
+
+        def _add_candidate(
+            group_prio: int, type_key: str | None, fp: Path, mp: Path, cp: Path | None
+        ) -> None:
+            if mp in seen_metas or not mp.exists():
+                return
+            seen_metas.add(mp)
+            score = self._candidate_score(cp, mp) if cp is not None else 0
+            raw.append((group_prio, score, type_key, fp, mp))
+
+        configured_type = settings.faiss_index_type
+        _add_candidate(
+            3,
+            configured_type,
+            settings._faiss_path_for(configured_type, datasource=datasource),
+            settings._metadata_path_for(configured_type, datasource=datasource),
+            self._count_path_for(configured_type, datasource=datasource),
+        )
+        for t in ("flat", "ivf_flat", "ivf_pq", "hnsw"):
+            if t == configured_type:
+                continue
+            _add_candidate(
+                2,
+                t,
+                settings._faiss_path_for(t, datasource=datasource),
+                settings._metadata_path_for(t, datasource=datasource),
+                self._count_path_for(t, datasource=datasource),
+            )
+        if datasource == self.DEFAULT_DATASOURCE:
+            for t in ("flat", "ivf_flat", "ivf_pq", "hnsw"):
+                _add_candidate(
+                    1,
+                    None,
+                    settings._faiss_path_for(t, datasource=None),
+                    settings._metadata_path_for(t, datasource=None),
+                    self._count_path_for(t, datasource=None),
+                )
+            _add_candidate(
+                0,
+                None,
+                settings.legacy_faiss_path,
+                settings.legacy_metadata_path,
+                None,
+            )
+
+        if not include_vectors:
+            # Prefer highest metadata item count, breaking ties by group priority
+            raw.sort(key=lambda item: (item[1], item[0]), reverse=True)
+            return [(tk, fp, mp) for _, _, tk, fp, mp in raw]
+
+        # Prefer candidates with actual .faiss files (configured first, then highest count),
+        # falling back to metadata-only caches sorted by item count descending.
+        with_faiss = [item for item in raw if item[3].exists()]
+        meta_only = [item for item in raw if not item[3].exists() and item[2] is not None]
+        with_faiss.sort(
+            key=lambda item: (
+                1 if item[2] == configured_type else 0,
+                item[0],
+                item[1],
+            ),
+            reverse=True,
+        )
+        meta_only.sort(key=lambda item: (item[1], item[0]), reverse=True)
+        return [(tk, fp, mp) for _, _, tk, fp, mp in with_faiss + meta_only]
+
     def load(self, include_vectors: bool = True) -> None:
         """Restore index and metadata from disk, or create fresh indices for all known datasources.
 
@@ -562,49 +638,7 @@ class Indexer:
         with self._lock:
             for ds in self.KNOWN_DATASOURCES:
                 self._vectors_loaded[ds] = include_vectors
-                candidates: list[tuple[str | None, Path, Path]] = []
-
-                # 1. Configured type for this datasource
-                configured_faiss = settings._faiss_path_for(
-                    settings.faiss_index_type, datasource=ds
-                )
-                configured_meta = settings._metadata_path_for(
-                    settings.faiss_index_type, datasource=ds
-                )
-                candidates.append((settings.faiss_index_type, configured_faiss, configured_meta))
-
-                # 2. Any other type with saved files for this datasource
-                others = []
-                for t in ("flat", "ivf_flat", "ivf_pq", "hnsw"):
-                    if t == settings.faiss_index_type:
-                        continue
-                    fp = settings._faiss_path_for(t, datasource=ds)
-                    mp = settings._metadata_path_for(t, datasource=ds)
-                    cp = self._count_path_for(t, datasource=ds)
-                    can_use_other = (
-                        fp.exists() or not include_vectors or not configured_meta.exists()
-                    )
-                    if mp.exists() and can_use_other:
-                        others.append((self._candidate_score(cp, mp), t, fp, mp))
-                others.sort(key=lambda x: x[0], reverse=True)
-                for _, t, fp, mp in others:
-                    candidates.append((t, fp, mp))
-
-                # 3. For default datasource ('skin'), check root-level legacy files
-                if ds == self.DEFAULT_DATASOURCE:
-                    root_others = []
-                    for t in ("flat", "ivf_flat", "ivf_pq", "hnsw"):
-                        fp = settings._faiss_path_for(t, datasource=None)
-                        mp = settings._metadata_path_for(t, datasource=None)
-                        cp = self._count_path_for(t, datasource=None)
-                        if fp.exists() and mp.exists():
-                            root_others.append((self._candidate_score(cp, mp), fp, mp))
-                    root_others.sort(key=lambda x: x[0], reverse=True)
-                    for _, fp, mp in root_others:
-                        candidates.append((None, fp, mp))
-                    candidates.append(
-                        (None, settings.legacy_faiss_path, settings.legacy_metadata_path)
-                    )
+                candidates = self._collect_load_candidates(ds, include_vectors=include_vectors)
 
                 logger.info(
                     "Searching index for datasource '%s' (configured: %s, vectors=%s) ...",
@@ -615,8 +649,6 @@ class Indexer:
 
                 loaded = False
                 for type_key, faiss_p, meta_p in candidates:
-                    if not meta_p.exists():
-                        continue
                     if not include_vectors:
                         try:
                             meta_list = json.loads(meta_p.read_text())
@@ -842,6 +874,21 @@ class Indexer:
             self._binary_indices[datasource] = bin_idx
         return bin_idx
 
+    def _prepare_float_index_for_write(
+        self, datasource: str, expected_id: int
+    ) -> faiss.Index | None:
+        """Return writable float index when aligned at *expected_id*, else None."""
+        if not (self._vectors_loaded.get(datasource, True) or expected_id == 0):
+            return None
+        idx_obj = self._indices.get(datasource)
+        if idx_obj is None:
+            idx_obj = self._create_index(datasource=datasource)
+            self._indices[datasource] = idx_obj
+            self._vectors_loaded[datasource] = True
+        if idx_obj.ntotal != expected_id:
+            return None
+        return idx_obj
+
     def add_item(
         self,
         vector: np.ndarray | None,
@@ -853,20 +900,14 @@ class Indexer:
             metas = self._metadatas.setdefault(datasource, [])
             assigned_id = len(metas)
 
-            if vector is not None and (
-                self._vectors_loaded.get(datasource, True) or assigned_id == 0
-            ):
-                idx_obj = self._indices.get(datasource)
-                if idx_obj is None:
-                    idx_obj = self._create_index(datasource=datasource)
-                    self._indices[datasource] = idx_obj
-                    self._vectors_loaded[datasource] = True
-                if idx_obj.ntotal == assigned_id:
-                    idx_obj.add(vector.reshape(1, -1).astype(np.float32))
-                    meta["has_embedding"] = True
-                else:
-                    # Backfill has not caught up yet; defer to sequential backfill to keep ID parity
-                    meta["has_embedding"] = False
+            idx_obj = (
+                self._prepare_float_index_for_write(datasource, assigned_id)
+                if vector is not None
+                else None
+            )
+            if idx_obj is not None and vector is not None:
+                idx_obj.add(vector.reshape(1, -1).astype(np.float32))
+                meta["has_embedding"] = True
             else:
                 meta["has_embedding"] = False
 
@@ -897,18 +938,15 @@ class Indexer:
             existing_metas = self._metadatas.setdefault(datasource, [])
             start_id = len(existing_metas)
 
+            idx_obj = (
+                self._prepare_float_index_for_write(datasource, start_id)
+                if vectors is not None
+                else None
+            )
             wrote_float = False
-            if vectors is not None and (
-                self._vectors_loaded.get(datasource, True) or start_id == 0
-            ):
-                idx_obj = self._indices.get(datasource)
-                if idx_obj is None:
-                    idx_obj = self._create_index(datasource=datasource)
-                    self._indices[datasource] = idx_obj
-                    self._vectors_loaded[datasource] = True
-                if idx_obj.ntotal == start_id:
-                    idx_obj.add(vectors.astype(np.float32))
-                    wrote_float = True
+            if idx_obj is not None and vectors is not None:
+                idx_obj.add(vectors.astype(np.float32))
+                wrote_float = True
 
             bin_idx = self._ensure_binary_index_unlocked(datasource)
             bin_vecs = np.stack([phash_to_binary_bytes(m.get("phash", "")) for m in metas])
@@ -1141,6 +1179,12 @@ class Indexer:
         Returns a status dict suitable for the /api/v1/index/train response.
         """
         with self._lock:
+            if not self._vectors_loaded.get(datasource, True):
+                return {
+                    "status": "skipped",
+                    "reason": "text search is disabled (float vectors not loaded)",
+                    "datasource": datasource,
+                }
             idx_obj = self._indices.get(datasource)
             if idx_obj is None or idx_obj.ntotal == 0:
                 return {
@@ -1442,10 +1486,11 @@ class Indexer:
 
         # ── Empty index ──
         if n == 0:
-            new_idx = self._create_index()
+            new_idx = self._create_index(datasource=datasource)
             self._indices[datasource] = new_idx
-            self._metadatas[datasource] = []
-            self._dirty_flags[datasource] = False
+            if not meta:
+                self._metadatas[datasource] = []
+                self._dirty_flags[datasource] = False
             new_name = type(new_idx).__name__.replace("GpuIndex", "")
             logger.info("Rebuilt empty index as %s for ds=%s", new_name, datasource)
             return {

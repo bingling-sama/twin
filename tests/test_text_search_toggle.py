@@ -291,3 +291,51 @@ def test_reenable_backfills_offline_items_with_alignment_and_missing_file_guard(
         assert img_res["results"][0]["filename"] == "offline_legacy_green.png"
         img_res_sync = search(_make_skin((240, 200, 40)), top_k=5)
         assert img_res_sync["results"][0]["filename"] == "sync_yellow.png"
+
+
+def test_load_prefers_faiss_over_stale_metadata_only_and_rebuild_preserves_offline_meta(
+    monkeypatch,
+):
+    """Regression test for two blocking indexer invariants:
+    1. load(include_vectors=True) prefers an existing .faiss index over a metadata-only file
+       when faiss_index_type differs from disk cache.
+    2. rebuild() on a datasource with 0 float vectors preserves unembedded offline metadata.
+    """
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        s_flat = Settings(index_path=tmpdir, faiss_index_type="flat", enable_text_search=True)
+        monkeypatch.setattr("twin.services.indexer.settings", s_flat)
+
+        idx = Indexer()
+        idx.load(include_vectors=True)
+        idx.add_item(
+            np.ones(512, dtype=np.float32),
+            {"filename": "saved_skin.png", "phash": "0000000000000001"},
+            datasource="skin",
+        )
+        idx.save()
+
+        # Simulate stale metadata-only file left under ivf_flat (without index.ivf_flat.faiss)
+        s_ivf = Settings(index_path=tmpdir, faiss_index_type="ivf_flat", enable_text_search=True)
+        monkeypatch.setattr("twin.services.indexer.settings", s_ivf)
+        stale_meta = s_ivf._metadata_path_for("ivf_flat", datasource="skin")
+        stale_meta.parent.mkdir(parents=True, exist_ok=True)
+        stale_meta.write_text('[{"id": 0, "filename": "stale_empty.png", "phash": "0"}]')
+
+        # load(include_vectors=True) must prefer valid flat .faiss over stale ivf_flat meta-only
+        reloaded = Indexer()
+        reloaded.load(include_vectors=True)
+        assert reloaded.get_vector_count("skin") == 1
+        assert reloaded.get_metadata(0, datasource="skin")["filename"] == "saved_skin.png"
+
+        # Add unembedded offline items to cape (0 float vectors) and trigger global rebuild
+        reloaded.add_item(
+            None,
+            {"filename": "offline_cape_1.png", "phash": "0000000000000002"},
+            datasource="cape",
+        )
+        reloaded.rebuild()
+        assert reloaded.get_count("cape") == 1
+        assert reloaded.get_metadata(0, datasource="cape")["filename"] == "offline_cape_1.png"
+        assert reloaded.get_vector_count("skin") == 1

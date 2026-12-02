@@ -205,6 +205,33 @@ def index_batch_async(directory: str | Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _index_classified_single(
+    image: Image.Image,
+    path: Path,
+    texture_type: TextureType,
+    can_auto_upgrade: bool,
+    datasource: str,
+) -> int:
+    """Hash, optionally embed, and add one already-classified texture to *indexer*."""
+    processed_image = single2double(image) if can_auto_upgrade else image
+    try:
+        vector = compute_embedding(processed_image) if settings.enable_text_search else None
+        meta = {
+            "filename": path.name,
+            "path": str(path),
+            "datasource": datasource,
+            "texture_type": texture_type.value,
+            "upgraded": can_auto_upgrade,
+            "ahash": compute_ahash(processed_image),
+            "dhash": compute_dhash(processed_image),
+            "phash": compute_phash(processed_image),
+        }
+        return indexer.add_item(vector, meta, datasource=datasource)
+    finally:
+        if processed_image is not image:
+            processed_image.close()
+
+
 def index_single(image: Image.Image, filename: str, content: bytes) -> dict:
     """
     Index a single image uploaded via the API.
@@ -218,9 +245,8 @@ def index_single(image: Image.Image, filename: str, content: bytes) -> dict:
             f"({image.width}x{image.height})"
         )
     target_ds = "cape" if report.texture_type in (TextureType.CAPE, TextureType.ELYTRA) else "skin"
-    processed_image = single2double(image) if report.can_auto_upgrade else image
 
-    # Dedup check
+    # Dedup check before persisting image or running feature extraction
     if filename in indexer.get_indexed_filenames(datasource=target_ds):
         return {
             "status": "already_exists",
@@ -233,30 +259,20 @@ def index_single(image: Image.Image, filename: str, content: bytes) -> dict:
     saved_path = settings.images_path / filename
     saved_path.write_bytes(content)
 
-    # Compute and store (skip embedding computation when text search is disabled)
-    try:
-        vector = compute_embedding(processed_image) if settings.enable_text_search else None
-        meta = {
-            "filename": filename,
-            "path": str(saved_path),
-            "datasource": target_ds,
-            "texture_type": report.texture_type.value,
-            "upgraded": report.can_auto_upgrade,
-            "ahash": compute_ahash(processed_image),
-            "dhash": compute_dhash(processed_image),
-            "phash": compute_phash(processed_image),
-        }
-        idx = indexer.add_item(vector, meta, datasource=target_ds)
-        logger.info("Indexed image %d (%s): %s", idx, target_ds, filename)
-        return {
-            "status": "indexed",
-            "id": idx,
-            "filename": filename,
-            "datasource": target_ds,
-        }
-    finally:
-        if processed_image is not image:
-            processed_image.close()
+    idx = _index_classified_single(
+        image,
+        saved_path,
+        report.texture_type,
+        report.can_auto_upgrade,
+        target_ds,
+    )
+    logger.info("Indexed image %d (%s): %s", idx, target_ds, filename)
+    return {
+        "status": "indexed",
+        "id": idx,
+        "filename": filename,
+        "datasource": target_ds,
+    }
 
 
 def ingest_loaded_batch(
@@ -494,24 +510,13 @@ def _index_single_from_disk(image: Image.Image, path: Path) -> int:
         )
         return -1
     target_ds = "cape" if report.texture_type in (TextureType.CAPE, TextureType.ELYTRA) else "skin"
-    processed_image = single2double(image) if report.can_auto_upgrade else image
-
-    try:
-        vector = compute_embedding(processed_image) if settings.enable_text_search else None
-        meta = {
-            "filename": path.name,
-            "path": str(path),
-            "datasource": target_ds,
-            "texture_type": report.texture_type.value,
-            "upgraded": report.can_auto_upgrade,
-            "ahash": compute_ahash(processed_image),
-            "dhash": compute_dhash(processed_image),
-            "phash": compute_phash(processed_image),
-        }
-        return indexer.add_item(vector, meta, datasource=target_ds)
-    finally:
-        if processed_image is not image:
-            processed_image.close()
+    return _index_classified_single(
+        image,
+        path,
+        report.texture_type,
+        report.can_auto_upgrade,
+        target_ds,
+    )
 
 
 def backfill_missing_embeddings(indexer_instance: Indexer | None = None) -> dict:

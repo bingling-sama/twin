@@ -32,17 +32,19 @@ logging.basicConfig(
 logger = logging.getLogger("twin")
 
 
+def _run_startup_backfill(prefix: str) -> None:
+    """Backfill missing embeddings when text search is enabled."""
+    if not settings.enable_text_search:
+        return
+    bf = backfill_missing_embeddings()
+    if bf["backfilled"] > 0 or bf["failed"] > 0:
+        logger.info("%s: %d embedded, %d failed", prefix, bf["backfilled"], bf["failed"])
+
+
 def _run_startup_tasks_background() -> None:
     """Backfill missing embeddings (when enabled) then sync images_dir in background."""
     try:
-        if settings.enable_text_search:
-            bf = backfill_missing_embeddings()
-            if bf["backfilled"] > 0 or bf["failed"] > 0:
-                logger.info(
-                    "Background backfill finished: %d embedded, %d failed",
-                    bf["backfilled"],
-                    bf["failed"],
-                )
+        _run_startup_backfill("Background backfill finished")
         result = sync_images_dir()
         logger.info(
             "Background sync finished: %d total, %d indexed, %d skipped, %d failed",
@@ -75,14 +77,7 @@ async def lifespan(app: FastAPI):
     indexer.start_auto_save()
 
     if settings.sync_on_startup:
-        if settings.enable_text_search:
-            bf = backfill_missing_embeddings()
-            if bf["backfilled"] > 0 or bf["failed"] > 0:
-                logger.info(
-                    "Backfill result: %d embedded, %d failed",
-                    bf["backfilled"],
-                    bf["failed"],
-                )
+        _run_startup_backfill("Backfill result")
         sync_result = sync_images_dir()
         logger.info(
             "Sync result: %d total, %d indexed, %d skipped, %d failed",
