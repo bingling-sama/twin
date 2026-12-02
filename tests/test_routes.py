@@ -308,8 +308,28 @@ def test_index_unrecognized_texture_format(client):
 # ---------------------------------------------------------------------------
 # Text Search endpoint
 # ---------------------------------------------------------------------------
-def test_text_search_endpoint(client):
-    """search/text returns ranked candidate images."""
+def test_text_search_disabled_returns_403(client, monkeypatch):
+    """POST /search/text returns 403 when TWIN_ENABLE_TEXT_SEARCH is false."""
+    from twin.core.config import settings
+
+    monkeypatch.setattr(settings, "enable_text_search", False)
+    resp = client.post(
+        "/api/v1/search/text",
+        json={"query": "a red square", "k": 2},
+    )
+    assert resp.status_code == 403
+    assert "TWIN_ENABLE_TEXT_SEARCH" in resp.json()["detail"]
+
+
+def test_text_search_endpoint(client, monkeypatch):
+    """search/text returns ranked candidate images when enabled."""
+    from twin.core.config import settings
+    from twin.services.embedding import is_loaded, load_model
+
+    monkeypatch.setattr(settings, "enable_text_search", True)
+    if not is_loaded():
+        load_model()
+
     # Index red and blue
     with open(FIXTURES / "red.png", "rb") as f:
         client.post("/api/v1/index", files={"file": ("red.png", f, "image/png")})
@@ -328,11 +348,17 @@ def test_text_search_endpoint(client):
     assert data["results"][0]["filename"] in ("red.png", "blue.png")
 
 
-def test_text_search_with_datasource_endpoint(client):
+def test_text_search_with_datasource_endpoint(client, monkeypatch):
     """POST /search/text with datasource='cape' retrieves from cape index."""
     import numpy as np
 
+    from twin.core.config import settings
+    from twin.services.embedding import is_loaded, load_model
     from twin.services.indexer import indexer
+
+    monkeypatch.setattr(settings, "enable_text_search", True)
+    if not is_loaded():
+        load_model()
 
     vec = np.zeros(512, dtype=np.float32)
     meta = {
@@ -391,7 +417,9 @@ def test_async_batch_index_endpoint(client, tmp_path):
 def test_text_search_dinov2_guard_returns_400(client, monkeypatch):
     """POST /search/text returns 400 when active model is vision-only (DINOv2)."""
     import twin.services.embedding as emb
+    from twin.core.config import settings
 
+    monkeypatch.setattr(settings, "enable_text_search", True)
     monkeypatch.setattr(emb, "_active_model_type", "dinov2")
 
     resp = client.post(

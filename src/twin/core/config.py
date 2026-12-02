@@ -20,7 +20,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="TWIN_", env_file=".env", extra="ignore")
 
-    # --- Model ---
+    # --- Model & Feature Toggles ---
+    enable_text_search: bool = False  # deployment toggle (TWIN_ENABLE_TEXT_SEARCH)
     model_type: str = "clip"  # "clip" | "dinov2"
     model_name: str = "ViT-B-32"
     dinov2_model_name: str = "vit_small_patch14_dinov2"

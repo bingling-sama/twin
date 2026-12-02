@@ -119,6 +119,11 @@ class HealthResponse(BaseModel):
     faiss_gpu_enabled: bool = False  # whether current index lives on GPU
     faiss_index_type: str = ""  # configured type from TWIN_FAISS_INDEX_TYPE
 
+    # Deployment capabilities & backfill state
+    text_search_enabled: bool = False
+    backfill_running: bool = False
+    pending_embeddings: int = 0
+
     # Configuration snapshot
     batch_size: int = 0
     auto_upgrade_enabled: bool = False
@@ -170,6 +175,7 @@ class ConfigUpdateRequest(BaseModel):
 
 
 class ConfigResponse(BaseModel):
+    enable_text_search: bool = False
     faiss_index_type: str
     auto_upgrade_enabled: bool
     auto_save_interval_s: int

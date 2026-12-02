@@ -39,6 +39,7 @@ from twin.services.embedding import (
     is_loaded,
 )
 from twin.services.index_service import (
+    get_backfill_status,
     get_batch_status,
     get_task_status,
     index_batch,
@@ -80,6 +81,7 @@ def _validate_image(filename: str, content: bytes) -> Image.Image:
 # ---------------------------------------------------------------------------
 @router.get("/health", response_model=HealthResponse)
 def health():
+    backfill = get_backfill_status()
     return HealthResponse(
         status="ok",
         indexed_count=indexer.count,
@@ -92,6 +94,10 @@ def health():
         # Faiss runtime
         faiss_gpu_enabled=indexer.faiss_gpu_enabled,
         faiss_index_type=settings.faiss_index_type,
+        # Deployment capabilities & backfill state
+        text_search_enabled=settings.enable_text_search,
+        backfill_running=backfill["running"],
+        pending_embeddings=indexer.get_pending_embedding_count(),
         # Config snapshot
         batch_size=settings.batch_size,
         auto_upgrade_enabled=settings.faiss_auto_upgrade,
@@ -127,10 +133,21 @@ def search_endpoint(file: UploadFile = File(...)):
 @router.post(
     "/search/text",
     response_model=TextSearchResponse,
-    responses={400: {"model": ErrorResponse}},
+    responses={
+        400: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+    },
 )
 def search_text_endpoint(body: TextSearchRequest):
     """Search for images using a natural language text query via CLIP."""
+    if not settings.enable_text_search:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Text search is disabled on this server. "
+                "Set TWIN_ENABLE_TEXT_SEARCH=true to enable."
+            ),
+        )
     try:
         result = search_by_text(body.query, body.k, datasource=body.datasource)
         return TextSearchResponse(**result)
@@ -321,6 +338,11 @@ def set_gpu_endpoint(body: dict = None):
     Body: {"enabled": true} or {"enabled": false}
     HNSW indices are CPU-only — GPU is not available for them.
     """
+    if not settings.enable_text_search:
+        return {
+            "status": "skipped",
+            "reason": "text search is disabled (TWIN_ENABLE_TEXT_SEARCH=false)",
+        }
     body = body or {}
     enabled = body.get("enabled", True)
     return indexer.set_gpu_enabled(enabled)
@@ -332,6 +354,11 @@ def set_gpu_endpoint(body: dict = None):
 @router.post("/index/train")
 def train_index_endpoint():
     """Train/upgrade the Faiss index from Flat to IVF for faster search."""
+    if not settings.enable_text_search:
+        return {
+            "status": "skipped",
+            "reason": "text search is disabled (TWIN_ENABLE_TEXT_SEARCH=false)",
+        }
     return indexer.train_index()
 
 
@@ -342,6 +369,7 @@ def train_index_endpoint():
 def get_config():
     """Return current runtime configuration."""
     return ConfigResponse(
+        enable_text_search=settings.enable_text_search,
         faiss_index_type=settings.faiss_index_type,
         auto_upgrade_enabled=settings.faiss_auto_upgrade,
         auto_save_interval_s=settings.auto_save_interval,
@@ -367,6 +395,11 @@ def update_config(body: ConfigUpdateRequest):
     restart_autosave = False
 
     if body.faiss_index_type is not None and body.faiss_index_type != settings.faiss_index_type:
+        if not settings.enable_text_search:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot switch Faiss float index type while TWIN_ENABLE_TEXT_SEARCH=false.",
+            )
         if body.faiss_index_type not in ("flat", "ivf_flat", "ivf_pq", "hnsw"):
             raise HTTPException(
                 status_code=400,

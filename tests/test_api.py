@@ -18,9 +18,16 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 @pytest.fixture(scope="session")
 def client():
-    """Session-scoped TestClient — model loads once."""
-    with TestClient(app) as c:
-        yield c
+    """Session-scoped TestClient — model loads once with text search enabled."""
+    from twin.core.config import settings
+
+    orig = settings.enable_text_search
+    settings.enable_text_search = True
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        settings.enable_text_search = orig
 
 
 @pytest.fixture(autouse=True)
