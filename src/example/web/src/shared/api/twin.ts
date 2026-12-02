@@ -16,6 +16,10 @@ export interface HealthData {
   // Faiss runtime
   faiss_gpu_enabled: boolean;
   faiss_index_type: string;
+  // Deployment capabilities & backfill state
+  text_search_enabled?: boolean;
+  backfill_running?: boolean;
+  pending_embeddings?: number;
   // Config
   batch_size: number;
   auto_upgrade_enabled: boolean;
@@ -217,13 +221,14 @@ export async function setGpuEnabled(enabled: boolean): Promise<{ status: string;
 }
 
 // ── Train Index ────────────────────────────────────────────────     
-export async function trainIndex(): Promise<{ status: string; index_type: string }> {
-  const { data } = await api.post<{ status: string; index_type: string }>("/index/train");
+export async function trainIndex(): Promise<{ status: string; index_type?: string; reason?: string }> {
+  const { data } = await api.post<{ status: string; index_type?: string; reason?: string }>("/index/train");
   return data;
 }
 
 // ── Config ──────────────────────────────────────────────────────────
 export interface RuntimeConfig {
+  enable_text_search?: boolean;
   faiss_index_type: string;
   auto_upgrade_enabled: boolean;
   auto_save_interval_s: number;

@@ -6,6 +6,7 @@ import {
   TextSearchResponse,
   DatasourceType,
   discoverBatches,
+  getHealth,
 } from "../shared/api/twin";
 import { isAbortError, getErrorMessage } from "../shared/api/errors";
 import { AssetRef } from "../shared/assets/assetRef";
@@ -88,8 +89,45 @@ export function SessionProvider({ children }: SessionProviderProps) {
     setAborted(true);
   }, []);
 
+  // ── Deployment Capabilities ─────────────────────────────────────────
+  const [textSearchEnabled, setTextSearchEnabled] = useState<boolean>(false);
+  const [healthLoaded, setHealthLoaded] = useState<boolean>(false);
+
   // ── Search State ────────────────────────────────────────────────────
-  const [searchMode, setSearchMode] = useState<"image" | "text">("image");
+  const [searchMode, setSearchModeState] = useState<"image" | "text">("image");
+  const setSearchMode = useCallback(
+    (mode: "image" | "text") => {
+      if (mode === "text" && !textSearchEnabled) {
+        setSearchModeState("image");
+        return;
+      }
+      setSearchModeState(mode);
+    },
+    [textSearchEnabled]
+  );
+
+  useEffect(() => {
+    let active = true;
+    void getHealth()
+      .then((h) => {
+        if (!active) return;
+        const enabled = Boolean(h.text_search_enabled);
+        setTextSearchEnabled(enabled);
+        setHealthLoaded(true);
+        if (!enabled) {
+          setSearchModeState("image");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setTextSearchEnabled(false);
+          setHealthLoaded(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [textPrompt, setTextPrompt] = useState<string>("");
   const [textDatasource, setTextDatasource] = useState<DatasourceType>("skin");
   const [file, setFileState] = useState<File | null>(null);
@@ -120,10 +158,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
     }
   }, []);
 
-  const queueSearchWithAsset = useCallback((asset: AssetRef) => {
-    setPendingAutoSearchAsset(asset);
-    setSearchMode("image");
-  }, []);
+  const queueSearchWithAsset = useCallback(
+    (asset: AssetRef) => {
+      setPendingAutoSearchAsset(asset);
+      setSearchMode("image");
+    },
+    [setSearchMode]
+  );
 
   const consumePendingAutoSearch = useCallback((): AssetRef | null => {
     const asset = pendingAutoSearchAsset;
@@ -195,6 +236,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
       loading,
       error,
       aborted,
+      textSearchEnabled,
+      healthLoaded,
       setDiscoverParams,
       runDiscover,
       cancelDiscover,
@@ -239,10 +282,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
       loading,
       error,
       aborted,
+      textSearchEnabled,
+      healthLoaded,
       setDiscoverParams,
       runDiscover,
       cancelDiscover,
       searchMode,
+      setSearchMode,
       textPrompt,
       textDatasource,
       file,

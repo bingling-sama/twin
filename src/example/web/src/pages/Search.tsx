@@ -21,6 +21,7 @@ export default function Search() {
   const session = useSession();
 
   const {
+    textSearchEnabled,
     searchMode,
     textPrompt,
     textDatasource,
@@ -145,7 +146,8 @@ export default function Search() {
   }
 
   async function handleSearch() {
-    if (searchMode === "image") {
+    const effectiveMode = textSearchEnabled ? searchMode : "image";
+    if (effectiveMode === "image") {
       if (!file) {
         setError("Select an image first.");
         return;
@@ -222,64 +224,66 @@ export default function Search() {
     <div>
       <div className="flex items-center justify-between mb-5 flex-wrap gap-4">
         <h2 className="text-[22px] font-medium text-ink">Search</h2>
-        {/* Mode Toggle & Text Datasource Selector */}
-        <div className="flex items-center gap-3 flex-wrap">
-          {searchMode === "text" && (
-            <div className="flex items-center gap-2 bg-surface rounded-full px-3 py-1 border border-hairline">
-              <span className="text-xs font-semibold text-stone">Datasource:</span>
+        {/* Mode Toggle & Text Datasource Selector (hidden when text search is disabled) */}
+        {textSearchEnabled && (
+          <div className="flex items-center gap-3 flex-wrap">
+            {searchMode === "text" && (
+              <div className="flex items-center gap-2 bg-surface rounded-full px-3 py-1 border border-hairline">
+                <span className="text-xs font-semibold text-stone">Datasource:</span>
+                <button
+                  type="button"
+                  className={`text-xs font-semibold px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                    textDatasource === "skin" ? "bg-white text-ink shadow-xs" : "text-stone hover:text-slate"
+                  }`}
+                  onClick={() => setTextDatasource("skin")}
+                >
+                  Skin
+                </button>
+                <button
+                  type="button"
+                  className={`text-xs font-semibold px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                    textDatasource === "cape" ? "bg-white text-ink shadow-xs" : "text-stone hover:text-slate"
+                  }`}
+                  onClick={() => setTextDatasource("cape")}
+                >
+                  Cape
+                </button>
+              </div>
+            )}
+
+            <div className="flex bg-surface rounded-full p-1 border border-hairline">
               <button
                 type="button"
-                className={`text-xs font-semibold px-2 py-0.5 rounded cursor-pointer transition-colors ${
-                  textDatasource === "skin" ? "bg-white text-ink shadow-xs" : "text-stone hover:text-slate"
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition ${
+                  searchMode === "image" ? "bg-white text-ink shadow-sm" : "text-slate hover:text-ink"
                 }`}
-                onClick={() => setTextDatasource("skin")}
+                onClick={() => {
+                  setSearchMode("image");
+                  setError(null);
+                }}
               >
-                Skin
+                Image Search
               </button>
               <button
                 type="button"
-                className={`text-xs font-semibold px-2 py-0.5 rounded cursor-pointer transition-colors ${
-                  textDatasource === "cape" ? "bg-white text-ink shadow-xs" : "text-stone hover:text-slate"
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition ${
+                  searchMode === "text" ? "bg-white text-ink shadow-sm" : "text-slate hover:text-ink"
                 }`}
-                onClick={() => setTextDatasource("cape")}
+                onClick={() => {
+                  setSearchMode("text");
+                  setError(null);
+                }}
               >
-                Cape
+                Text Search (CLIP)
               </button>
             </div>
-          )}
-
-          <div className="flex bg-surface rounded-full p-1 border border-hairline">
-            <button
-              type="button"
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition ${
-                searchMode === "image" ? "bg-white text-ink shadow-sm" : "text-slate hover:text-ink"
-              }`}
-              onClick={() => {
-                setSearchMode("image");
-                setError(null);
-              }}
-            >
-              Image Search
-            </button>
-            <button
-              type="button"
-              className={`px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition ${
-                searchMode === "text" ? "bg-white text-ink shadow-sm" : "text-slate hover:text-ink"
-              }`}
-              onClick={() => {
-                setSearchMode("text");
-                setError(null);
-              }}
-            >
-              Text Search (CLIP)
-            </button>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Query Form */}
-      {searchMode === "image" ? (
-        <div className="flex flex-col gap-3">
+      {(!textSearchEnabled || searchMode === "image") ? (
+        <div key="image-search-panel" className="flex flex-col gap-3">
           <div
             className={zoneCls}
             onDragOver={(e) => {
@@ -291,6 +295,9 @@ export default function Search() {
             onClick={() => fileRef.current?.click()}
           >
             <input
+              key="image-file-input"
+              id="search-image-file"
+              name="file"
               ref={fileRef}
               type="file"
               accept="image/jpeg,image/png,image/webp,image/bmp"
@@ -332,9 +339,13 @@ export default function Search() {
           </button>
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div key="text-search-panel" className="flex flex-col gap-3">
           <div className="relative">
             <input
+              key="text-prompt-input"
+              id="search-text-prompt"
+              name="query"
+              aria-label="Text search prompt"
               type="text"
               value={textPrompt}
               onChange={(e) => setTextPrompt(e.target.value)}
@@ -486,7 +497,7 @@ export default function Search() {
       )}
 
       {/* Text Search Results */}
-      {activeResultMode === "text" && textResults && (
+      {activeResultMode === "text" && textSearchEnabled && textResults && (
         <div>
           <p className="text-sm text-slate mb-4 flex flex-wrap items-center gap-3">
             <span>

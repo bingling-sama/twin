@@ -27,6 +27,8 @@ export interface SessionContextType {
   loading: boolean;
   error: string | null;
   aborted: boolean;
+  textSearchEnabled: boolean;
+  healthLoaded: boolean;
   setDiscoverParams: React.Dispatch<React.SetStateAction<DiscoverParams>>;
   runDiscover: (overrideParams?: DiscoverParams) => Promise<void>;
   cancelDiscover: () => void;
