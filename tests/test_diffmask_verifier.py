@@ -182,3 +182,11 @@ def test_diffmask_verify_prepared_batch_matches_pairwise_verify():
         assert batch_res.score == pair_res.score, f"idx={idx}"
         assert batch_res.details == pair_res.details, f"idx={idx}"
 
+
+def test_diffmask_rejects_negative_tolerance():
+    """Domain closure: tolerance < 0 must fail loudly."""
+    import pytest
+
+    with pytest.raises(ValueError, match="tolerance must be >= 0"):
+        DiffMaskVerifier(tolerance=-1)
+

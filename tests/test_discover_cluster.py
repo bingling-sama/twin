@@ -824,3 +824,44 @@ def test_discover_invalid_unified_threshold_bounds(kwargs, err_fragment):
     """Direct service calls must validate unified threshold bounds loudly."""
     with pytest.raises(ValueError, match=err_fragment):
         discover_similar_batches(**kwargs)
+
+
+def test_discover_strict_unrounded_threshold_and_lazy_io(tmp_path):
+    """Unrounded diff_ratio > threshold must be rejected even if rounding reaches threshold,
+    and lazy chunked loading stops reading once target_candidates fills.
+    """
+    rng = np.random.default_rng(71)
+    base = rng.integers(30, 220, (64, 64, 4), dtype=np.uint8)
+    base[:, :, 3] = 255
+
+    # 205 / 4096 = 0.0500488... -> rounds to 0.0500, but unrounded > 0.05!
+    near_edge = base.copy().reshape(-1, 4)
+    near_edge[:205, :3] = (255 - near_edge[:205, :3]).astype(np.uint8)
+    near_edge = near_edge.reshape(64, 64, 4)
+
+    _index_skin(Image.fromarray(base, mode="RGBA"), "edge_seed.png", tmp_path)
+    _index_skin(Image.fromarray(near_edge, mode="RGBA"), "edge_205px.png", tmp_path)
+
+    res_strict = discover_similar_batches(
+        datasource="skin",
+        max_diff_ratio=0.05,
+        max_hamming=20,
+        seed_strategy="sequential",
+    )
+    assert res_strict["count"] == 0
+
+    # Now add 19 identical clones -> batch_size=2 only needs 1 peer;
+    # lazy chunking (chunk_size=8) avoids loading all 20 recalled files upfront.
+    for i in range(19):
+        _index_skin(Image.fromarray(base, mode="RGBA"), f"lazy_clone_{i:02d}.png", tmp_path)
+
+    res_lazy = discover_similar_batches(
+        datasource="skin",
+        max_batches=1,
+        batch_size=2,
+        max_diff_ratio=0.05,
+        max_hamming=0,
+        seed_strategy="sequential",
+    )
+    assert res_lazy["count"] == 1
+    assert res_lazy["stages"]["io_load"]["images_loaded"] <= 9

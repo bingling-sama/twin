@@ -80,6 +80,8 @@ class DiffMaskVerifier(BaseVerifier):
         self.tolerance = (
             tolerance if tolerance is not None else settings.diffmask_tolerance
         )
+        if self.tolerance < 0:
+            raise ValueError(f"tolerance must be >= 0, got {self.tolerance}")
         self.threshold = (
             threshold if threshold is not None else settings.diffmask_diff_ratio_threshold
         )
@@ -159,6 +161,34 @@ class DiffMaskVerifier(BaseVerifier):
             },
         )
 
+    def _pixel_diff_counts(
+        self,
+        q_rgb: np.ndarray,
+        q_mask: np.ndarray,
+        c_rgb: np.ndarray,
+        c_mask: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Compute differing and union-valid pixel counts for single or batched RGBA inputs."""
+        is_batch = c_rgb.ndim == 4
+        q_lo, q_hi = self._rgb_bounds(q_rgb)
+        if is_batch:
+            q_lo = q_lo[None, :, :, :]
+            q_hi = q_hi[None, :, :, :]
+            q_m = q_mask[None, :, :]
+            axes: tuple[int, int] = (1, 2)
+        else:
+            q_m = q_mask
+            axes = (0, 1)
+
+        union_mask = c_mask | q_m
+        total_valid = np.count_nonzero(union_mask, axis=axes)
+        rgb_diff = (c_rgb < q_lo) | (c_rgb > q_hi)
+        pixel_diff = (
+            rgb_diff[..., 0] | rgb_diff[..., 1] | rgb_diff[..., 2] | (c_mask != q_m)
+        )
+        diff_pixels = np.count_nonzero(pixel_diff & union_mask, axis=axes)
+        return diff_pixels, total_valid
+
     def verify_prepared(
         self, q: PreparedDiffTexture, c: PreparedDiffTexture
     ) -> VerifyResult:
@@ -184,25 +214,8 @@ class DiffMaskVerifier(BaseVerifier):
                     },
                 )
 
-        union_mask = mask1 | mask2
-        total_valid = int(np.count_nonzero(union_mask))
-        if total_valid == 0:
-            return VerifyResult(passed=True, score=1.0, diff_ratio=0.0)
-
-        if self.tolerance >= 0:
-            q_lo, q_hi = self._rgb_bounds(rgb1)
-            rgb_diff = (rgb2 < q_lo) | (rgb2 > q_hi)
-        else:
-            rgb_diff = np.abs(rgb1.astype(np.int16) - rgb2.astype(np.int16)) > self.tolerance
-
-        pixel_diff = (
-            rgb_diff[:, :, 0]
-            | rgb_diff[:, :, 1]
-            | rgb_diff[:, :, 2]
-            | (mask1 != mask2)
-        )
-        diff_pixels = int(np.count_nonzero(pixel_diff & union_mask))
-        return self._build_result(diff_pixels, total_valid)
+        diff_pixels, total_valid = self._pixel_diff_counts(rgb1, mask1, rgb2, mask2)
+        return self._build_result(int(diff_pixels), int(total_valid))
 
     def verify_prepared_batch(
         self, q: PreparedDiffTexture, candidates: list[PreparedDiffTexture]
@@ -228,22 +241,9 @@ class DiffMaskVerifier(BaseVerifier):
             else:
                 c_rgb = np.stack([c.rgb for c in same_shape_preps])
                 c_mask = np.stack([c.mask for c in same_shape_preps])
-                union_mask = c_mask | q.mask[None, :, :]
-                total_valid_arr = np.count_nonzero(union_mask, axis=(1, 2))
-                if self.tolerance >= 0:
-                    q_lo, q_hi = self._rgb_bounds(q.rgb)
-                    rgb_diff = (c_rgb < q_lo[None, :, :, :]) | (c_rgb > q_hi[None, :, :, :])
-                else:
-                    q_rgb = q.rgb.astype(np.int16)[None, :, :, :]
-                    rgb_diff = np.abs(c_rgb.astype(np.int16) - q_rgb) > self.tolerance
-                pixel_diff = (
-                    rgb_diff[:, :, :, 0]
-                    | rgb_diff[:, :, :, 1]
-                    | rgb_diff[:, :, :, 2]
-                    | (c_mask != q.mask[None, :, :])
+                diff_pixels_arr, total_valid_arr = self._pixel_diff_counts(
+                    q.rgb, q.mask, c_rgb, c_mask
                 )
-                diff_pixels_arr = np.count_nonzero(pixel_diff & union_mask, axis=(1, 2))
-
                 for pos, orig_idx in enumerate(same_shape_indices):
                     results[orig_idx] = self._build_result(
                         int(diff_pixels_arr[pos]), int(total_valid_arr[pos])
