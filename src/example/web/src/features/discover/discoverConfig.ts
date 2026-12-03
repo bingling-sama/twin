@@ -43,10 +43,15 @@ function clampIntParam(raw: string | null, min: number, max: number, fallback: n
 }
 
 function clampFloatParam(raw: string | null, min: number, max: number, fallback: number): number {
-  if (raw === null) return fallback;
+  if (raw === null || raw.trim() === "") return fallback;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.round(Math.min(max, Math.max(min, parsed)) * 10000) / 10000;
+}
+
+function parseStrictInt(raw: string): number {
+  const trimmed = raw.trim();
+  return /^-?\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
 }
 
 export function parseDiscoverSearchParams(
@@ -110,11 +115,10 @@ export function validateDiscoverForm(
 ): { ok: true; params: DiscoverParams } | { ok: false; error: string } {
   const diffRaw = form.maxDiffRatioStr.trim();
   const dr = diffRaw === "" ? Number.NaN : Number(diffRaw);
-  const hammingRaw = form.maxHammingStr.trim();
-  const mh = /^-?\d+$/.test(hammingRaw) ? Number.parseInt(hammingRaw, 10) : Number.NaN;
-  const mb = Number.parseInt(form.maxBatchesStr, 10);
-  const bs = Number.parseInt(form.batchSizeStr, 10);
-  const mp = Number.parseInt(form.maxProbesStr, 10);
+  const mh = parseStrictInt(form.maxHammingStr);
+  const mb = parseStrictInt(form.maxBatchesStr);
+  const bs = parseStrictInt(form.batchSizeStr);
+  const mp = parseStrictInt(form.maxProbesStr);
 
   if (
     !Number.isFinite(dr) ||

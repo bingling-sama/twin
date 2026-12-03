@@ -562,4 +562,57 @@ describe("DiscoverPage & Closed-Loop Integration Tests", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /对比 \(2\/2\)/i })[0]);
     expect(screen.getByText(/未计算成对指标/i)).toBeInTheDocument();
   });
+
+  it("k) rejects non-numeric int suffixes, falls back on empty max_diff_ratio, and preserves export params on error", async () => {
+    const createObjectURLMock = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    let failSecond = false;
+    server.use(
+      http.get("*/api/v1/discover/batches", () => {
+        if (failSecond) {
+          return HttpResponse.json({ detail: "Boom" }, { status: 500 });
+        }
+        return HttpResponse.json({ ...sampleDiscoverResponse, datasource: "cape" });
+      })
+    );
+
+    // Empty ?max_diff_ratio= must fall back to 0.05 instead of coercing "" -> 0
+    renderApp("/discover?datasource=cape&max_diff_ratio=");
+    expect(screen.getByLabelText(/最大差异比/i)).toHaveValue(0.05);
+
+    // Reject trailing garbage like "5abc" on strict integer inputs
+    fireEvent.click(screen.getByRole("button", { name: /高级参数/i }));
+    const maxBatchesInput = screen.getByLabelText(/最大分组数/i);
+    fireEvent.change(maxBatchesInput, { target: { value: "5abc" } });
+    fireEvent.click(screen.getByRole("button", { name: /开始发现/i }));
+    expect(screen.getByText(/max_batches 必须在 1 到 50 之间/i)).toBeInTheDocument();
+
+    // Run valid discover
+    fireEvent.change(maxBatchesInput, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: /开始发现/i }));
+    expect(await screen.findByText(/cape_seed_01\.png/i)).toBeInTheDocument();
+
+    // Switch to Skin + failed second run -> export should still reflect last successful Cape params
+    failSecond = true;
+    fireEvent.click(screen.getByRole("button", { name: /Skin \(皮肤\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /重新发现/i }));
+    expect(await screen.findByText(/探测失败/i)).toBeInTheDocument();
+
+    let exportedBlobText = "";
+    const origBlob = globalThis.Blob;
+    vi.stubGlobal(
+      "Blob",
+      class extends origBlob {
+        constructor(parts?: BlobPart[], opts?: BlobPropertyBag) {
+          super(parts, opts);
+          exportedBlobText = parts ? parts.map(String).join("") : "";
+        }
+      }
+    );
+    fireEvent.click(screen.getByRole("button", { name: /导出 JSON/i }));
+    expect(createObjectURLMock).toHaveBeenCalled();
+    expect(JSON.parse(exportedBlobText).params.datasource).toBe("cape");
+  });
 });

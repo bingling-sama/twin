@@ -123,44 +123,45 @@ export default function DiscoverPage() {
     runDiscover(nextParams);
   };
 
+  const buildExportFilename = (exportParams: typeof params, ext: "json" | "csv") => {
+    const diffTag = String(exportParams.max_diff_ratio).replace(".", "_");
+    return `discover_${exportParams.datasource}_d${diffTag}_h${exportParams.max_hamming}_${Date.now()}.${ext}`;
+  };
+
   const handleExportJson = () => {
     if (!result) return;
-    const jsonStr = buildDiscoverJsonExport(result, params, {
+    const exportParams = lastRunParams ?? params;
+    const jsonStr = buildDiscoverJsonExport(result, exportParams, {
       exportedAt: new Date().toISOString(),
       clientElapsedMs,
     });
-    const diffTag = String(params.max_diff_ratio).replace(".", "_");
-    triggerDownload(
-      `discover_${params.datasource}_d${diffTag}_h${params.max_hamming}_${Date.now()}.json`,
-      jsonStr,
-      "application/json"
-    );
+    triggerDownload(buildExportFilename(exportParams, "json"), jsonStr, "application/json");
   };
 
   const handleExportCsv = () => {
     if (!result) return;
-    const csvStr = buildDiscoverCsvExport(result, params, {
+    const exportParams = lastRunParams ?? params;
+    const csvStr = buildDiscoverCsvExport(result, exportParams, {
       exportedAt: new Date().toISOString(),
     });
-    const diffTag = String(params.max_diff_ratio).replace(".", "_");
-    triggerDownload(
-      `discover_${params.datasource}_d${diffTag}_h${params.max_hamming}_${Date.now()}.csv`,
-      csvStr,
-      "text/csv;charset=utf-8;"
-    );
+    triggerDownload(buildExportFilename(exportParams, "csv"), csvStr, "text/csv;charset=utf-8;");
   };
 
-  const handleCompareWithSeed = (seed: DiscoveredMemberItem, member: DiscoveredMemberItem) => {
+  const handleCompareWithSeed = (
+    seed: DiscoveredMemberItem,
+    member: DiscoveredMemberItem,
+    ds: DatasourceType
+  ) => {
     const seedRef: AssetRef = {
       id: seed.id,
       filename: seed.filename,
-      datasource: params.datasource,
+      datasource: ds,
       path: seed.path,
     };
     const memberRef: AssetRef = {
       id: member.id,
       filename: member.filename,
-      datasource: params.datasource,
+      datasource: ds,
       path: member.path,
       metrics: {
         source: "discover",
@@ -793,7 +794,7 @@ export default function DiscoverPage() {
                               <button
                                 type="button"
                                 className="px-2.5 py-1 bg-white border border-hairline rounded-full text-[11px] font-medium text-slate hover:bg-surface transition-colors cursor-pointer"
-                                onClick={() => handleCompareWithSeed(batch.seed, member)}
+                                onClick={() => handleCompareWithSeed(batch.seed, member, batch.datasource)}
                               >
                                 对比首对
                               </button>
@@ -841,8 +842,9 @@ export default function DiscoverPage() {
         onClose={closeDetailModal}
         onPreviewAsset={(asset, meta) => openPreview(asset, meta ?? [])}
         onCompareWithSeed={(seed, member) => {
+          const ds = detailBatch?.datasource ?? lastRunParams?.datasource ?? params.datasource;
           setDetailBatch(null);
-          handleCompareWithSeed(seed, member);
+          handleCompareWithSeed(seed, member, ds);
         }}
         onSearchWithAsset={(asset) => {
           setDetailBatch(null);

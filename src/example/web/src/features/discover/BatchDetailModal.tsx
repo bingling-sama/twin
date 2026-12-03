@@ -200,17 +200,14 @@ export default function BatchDetailModal({
                           </td>
                           <td className="py-3 px-4">
                             <span
-                              title={member.match_level ?? "—"}
-                              className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                                member.match_level === "confirmed"
+                              className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold ${
+                                member.diff_ratio !== undefined && member.diff_ratio === 0
                                   ? "bg-brand-green/20 text-brand-green-dark"
                                   : "bg-surface text-slate border border-hairline"
                               }`}
                             >
-                              {member.match_level === "confirmed"
-                                ? "高一致 (≤5%)"
-                                : member.match_level === "suspected"
-                                ? "阈值内匹配"
+                              {member.diff_ratio !== undefined && member.diff_ratio !== null
+                                ? `${(member.diff_ratio * 100).toFixed(2)}%`
                                 : "—"}
                             </span>
                           </td>

@@ -73,27 +73,24 @@ export function CompareDrawer({
     matchLevel?: string;
   } = {};
 
+  const extractMetrics = (metrics: NonNullable<AssetRef["metrics"]>) => ({
+    diffRatio: metrics.diffRatio,
+    phashDistance: metrics.phashDistance,
+    dhashDistance: metrics.dhashDistance,
+    verifierScore: metrics.verifierScore,
+    matchLevel: metrics.matchLevel,
+  });
+
   if (reference && candidate) {
-    if (matchesVerifiedDiscoverSeed(candidate, reference)) {
+    const matchedAsset = matchesVerifiedDiscoverSeed(candidate, reference)
+      ? candidate
+      : matchesVerifiedDiscoverSeed(reference, candidate)
+      ? reference
+      : null;
+    if (matchedAsset?.metrics) {
       hasPairwiseMetrics = true;
       metricsSourceNote = "Server DiffMaskVerifier (Discover batch)";
-      pairwiseData = {
-        diffRatio: candidate.metrics.diffRatio,
-        phashDistance: candidate.metrics.phashDistance,
-        dhashDistance: candidate.metrics.dhashDistance,
-        verifierScore: candidate.metrics.verifierScore,
-        matchLevel: candidate.metrics.matchLevel,
-      };
-    } else if (matchesVerifiedDiscoverSeed(reference, candidate)) {
-      hasPairwiseMetrics = true;
-      metricsSourceNote = "Server DiffMaskVerifier (Discover batch)";
-      pairwiseData = {
-        diffRatio: reference.metrics.diffRatio,
-        phashDistance: reference.metrics.phashDistance,
-        dhashDistance: reference.metrics.dhashDistance,
-        verifierScore: reference.metrics.verifierScore,
-        matchLevel: reference.metrics.matchLevel,
-      };
+      pairwiseData = extractMetrics(matchedAsset.metrics);
     }
   }
 
