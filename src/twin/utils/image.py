@@ -33,11 +33,18 @@ def load_images(paths: list, max_workers: int = 8) -> tuple[list[Image.Image], l
     if not paths:
         return [], [], []
 
-    if len(paths) == 1:
-        img = load_image(paths[0])
-        if img is not None:
-            return [img], [paths[0]], []
-        return [], [], [paths[0]]
+    if len(paths) <= 4:
+        imgs = []
+        ok = []
+        failed = []
+        for p in paths:
+            img = load_image(p)
+            if img is not None:
+                imgs.append(img)
+                ok.append(p)
+            else:
+                failed.append(p)
+        return imgs, ok, failed
 
     with ThreadPoolExecutor(max_workers=min(max_workers, len(paths))) as executor:
         results = list(executor.map(load_image, paths))

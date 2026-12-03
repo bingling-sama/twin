@@ -3,6 +3,7 @@
 @theme {
   /* Brand */
   --color-brand-green:       #00ed64;
+  --color-brand-green-hover: #00b545;
   --color-brand-green-dark:  #00684a;
   --color-brand-green-mid:   #00a35c;
   --color-brand-green-soft:  #c3f0d2;
@@ -34,8 +35,10 @@
   --color-muted:     #a8b3bc;
 
   /* Semantic */
-  --color-danger:      #dc2626;
-  --color-danger-soft: #fef2f2;
+  --color-danger:           #dc2626;
+  --color-danger-soft:      #fef2f2;
+  --color-warning-bg:       #fff8e0;
+  --color-warning-text:     #946f3f;
 
   /* Font */
   --font-sans: "Euclid Circular A", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -48,4 +51,20 @@
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.bg-checkerboard {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #eceff1 25%, transparent 25%),
+    linear-gradient(-45deg, #eceff1 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #eceff1 75%),
+    linear-gradient(-45deg, transparent 75%, #eceff1 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }

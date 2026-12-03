@@ -374,6 +374,11 @@ def search_by_text(
         is_text_supported,
     )
 
+    if not settings.enable_text_search:
+        raise ValueError(
+            "Text search is disabled (set TWIN_ENABLE_TEXT_SEARCH=true to enable)."
+        )
+
     if not is_text_supported():
         model_display = get_model_name() or settings.model_name
         raise ValueError(
@@ -405,7 +410,7 @@ def search_by_text(
         if idx < 0:
             continue
         meta = indexer.get_metadata(idx, datasource=datasource)
-        if meta is None:
+        if meta is None or meta.get("has_embedding") is False:
             continue
         results.append(
             {

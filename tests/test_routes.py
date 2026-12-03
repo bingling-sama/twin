@@ -76,6 +76,136 @@ def test_serve_image_found(client):
     assert int(resp.headers.get("content-length", "0")) > 0
 
 
+def test_serve_image_from_external_batch_directory(client, tmp_path):
+    """Create valid 64x64 RGBA PNG in a tmp_path subdir (outside settings.images_path),
+    index via POST /api/v1/index/batch, verify GET /api/v1/images/{filename}?datasource=skin&id=0
+    and ?datasource=skin return 200 with exact file bytes.
+    """
+    skin_dir = tmp_path / "skins"
+    skin_dir.mkdir()
+    img_path = skin_dir / "skin0.png"
+    img = Image.new("RGBA", (64, 64), (255, 0, 0, 255))
+    img.save(img_path)
+    expected_bytes = img_path.read_bytes()
+
+    # Index batch with datasource skin
+    resp = client.post(
+        "/api/v1/index/batch",
+        json={"directory": str(skin_dir), "datasource": "skin"},
+    )
+    assert resp.status_code == 200
+
+    # Test with ?datasource=skin&id=0
+    r1 = client.get("/api/v1/images/skin0.png?datasource=skin&id=0")
+    assert r1.status_code == 200
+    assert r1.content == expected_bytes
+
+    # Test with ?datasource=skin
+    r2 = client.get("/api/v1/images/skin0.png?datasource=skin")
+    assert r2.status_code == 200
+    assert r2.content == expected_bytes
+
+
+def test_serve_image_cross_datasource_same_filename(client, tmp_path):
+    """Create a 64x64 skin shared.png in tmp_path/skins and 64x32 cape shared.png
+    in tmp_path/capes with distinct bytes, batch-index both, verify ?datasource=skin
+    returns skin bytes, ?datasource=cape returns cape bytes, and requesting a skin-only
+    file with ?datasource=cape returns 404.
+    """
+    skins_dir = tmp_path / "skins"
+    skins_dir.mkdir()
+    skin_img = Image.new("RGBA", (64, 64), (255, 0, 0, 255))
+    skin_path = skins_dir / "shared.png"
+    skin_img.save(skin_path)
+    skin_bytes = skin_path.read_bytes()
+
+    capes_dir = tmp_path / "capes"
+    capes_dir.mkdir()
+    cape_img = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
+    # Paint valid cape region [0..22, 0..17] so classifier categorizes it as CAPE
+    for y in range(17):
+        for x in range(22):
+            cape_img.putpixel((x, y), (0, 255, 0, 255))
+    cape_path = capes_dir / "shared.png"
+    cape_img.save(cape_path)
+    cape_bytes = cape_path.read_bytes()
+
+    # Index both batches (auto-classified into skin and cape datasources)
+    r_skin = client.post(
+        "/api/v1/index/batch",
+        json={"directory": str(skins_dir)},
+    )
+    assert r_skin.status_code == 200
+    assert r_skin.json()["indexed"] == 1
+
+    r_cape = client.post(
+        "/api/v1/index/batch",
+        json={"directory": str(capes_dir)},
+    )
+    assert r_cape.status_code == 200
+    assert r_cape.json()["indexed"] == 1
+
+    # Verify ?datasource=skin returns skin bytes
+    resp_skin = client.get("/api/v1/images/shared.png?datasource=skin")
+    assert resp_skin.status_code == 200
+    assert resp_skin.content == skin_bytes
+
+    # Verify ?datasource=cape returns cape bytes
+    resp_cape = client.get("/api/v1/images/shared.png?datasource=cape")
+    assert resp_cape.status_code == 200
+    assert resp_cape.content == cape_bytes
+
+    # Create skin-only file in skins (not indexed in cape) and request with ?datasource=cape -> 404
+    skin_only = skins_dir / "skin_only.png"
+    Image.new("RGBA", (64, 64), (0, 0, 255, 255)).save(skin_only)
+    client.post(
+        "/api/v1/index/batch",
+        json={"directory": str(skins_dir), "datasource": "skin"},
+    )
+    resp_not_found = client.get("/api/v1/images/skin_only.png?datasource=cape")
+    assert resp_not_found.status_code == 404
+
+
+def test_serve_image_id_filename_mismatch_prevents_drift(client, tmp_path):
+    """Batch-index two skins (a.png id 0, b.png id 1), verify requesting
+    /api/v1/images/nonexistent.png?datasource=skin&id=0 returns 404 (not a.png),
+    and requesting /api/v1/images/b.png?datasource=skin&id=0 returns b.png bytes.
+    """
+    skins_dir = tmp_path / "skins"
+    skins_dir.mkdir()
+    img_a = Image.new("RGBA", (64, 64), (255, 0, 0, 255))
+    path_a = skins_dir / "a.png"
+    img_a.save(path_a)
+
+    img_b = Image.new("RGBA", (64, 64), (0, 255, 0, 255))
+    path_b = skins_dir / "b.png"
+    img_b.save(path_b)
+    bytes_b = path_b.read_bytes()
+
+    client.post(
+        "/api/v1/index/batch",
+        json={"directory": str(skins_dir), "datasource": "skin"},
+    )
+
+    # Requesting nonexistent.png with id=0 returns 404 (not a.png)
+    resp_nonexistent = client.get("/api/v1/images/nonexistent.png?datasource=skin&id=0")
+    assert resp_nonexistent.status_code == 404
+
+    # Requesting b.png with id=0 should return b.png bytes via fallback scan (not a.png!)
+    resp_b = client.get("/api/v1/images/b.png?datasource=skin&id=0")
+    assert resp_b.status_code == 200
+    assert resp_b.content == bytes_b
+
+
+def test_serve_image_rejects_traversal(client):
+    """Verify encoded traversal e.g. ..%2Fsecret.png or .. returns 400 or 404."""
+    resp1 = client.get("/api/v1/images/..%2Fsecret.png")
+    assert resp1.status_code in (400, 404)
+
+    resp2 = client.get("/api/v1/images/..")
+    assert resp2.status_code in (400, 404)
+
+
 # ---------------------------------------------------------------------------
 # index/batch — ValueError handling
 # ---------------------------------------------------------------------------
@@ -178,8 +308,28 @@ def test_index_unrecognized_texture_format(client):
 # ---------------------------------------------------------------------------
 # Text Search endpoint
 # ---------------------------------------------------------------------------
-def test_text_search_endpoint(client):
-    """search/text returns ranked candidate images."""
+def test_text_search_disabled_returns_403(client, monkeypatch):
+    """POST /search/text returns 403 when TWIN_ENABLE_TEXT_SEARCH is false."""
+    from twin.core.config import settings
+
+    monkeypatch.setattr(settings, "enable_text_search", False)
+    resp = client.post(
+        "/api/v1/search/text",
+        json={"query": "a red square", "k": 2},
+    )
+    assert resp.status_code == 403
+    assert "TWIN_ENABLE_TEXT_SEARCH" in resp.json()["detail"]
+
+
+def test_text_search_endpoint(client, monkeypatch):
+    """search/text returns ranked candidate images when enabled."""
+    from twin.core.config import settings
+    from twin.services.embedding import is_loaded, load_model
+
+    monkeypatch.setattr(settings, "enable_text_search", True)
+    if not is_loaded():
+        load_model()
+
     # Index red and blue
     with open(FIXTURES / "red.png", "rb") as f:
         client.post("/api/v1/index", files={"file": ("red.png", f, "image/png")})
@@ -198,11 +348,17 @@ def test_text_search_endpoint(client):
     assert data["results"][0]["filename"] in ("red.png", "blue.png")
 
 
-def test_text_search_with_datasource_endpoint(client):
+def test_text_search_with_datasource_endpoint(client, monkeypatch):
     """POST /search/text with datasource='cape' retrieves from cape index."""
     import numpy as np
 
+    from twin.core.config import settings
+    from twin.services.embedding import is_loaded, load_model
     from twin.services.indexer import indexer
+
+    monkeypatch.setattr(settings, "enable_text_search", True)
+    if not is_loaded():
+        load_model()
 
     vec = np.zeros(512, dtype=np.float32)
     meta = {
@@ -261,7 +417,9 @@ def test_async_batch_index_endpoint(client, tmp_path):
 def test_text_search_dinov2_guard_returns_400(client, monkeypatch):
     """POST /search/text returns 400 when active model is vision-only (DINOv2)."""
     import twin.services.embedding as emb
+    from twin.core.config import settings
 
+    monkeypatch.setattr(settings, "enable_text_search", True)
     monkeypatch.setattr(emb, "_active_model_type", "dinov2")
 
     resp = client.post(

@@ -119,6 +119,11 @@ class HealthResponse(BaseModel):
     faiss_gpu_enabled: bool = False  # whether current index lives on GPU
     faiss_index_type: str = ""  # configured type from TWIN_FAISS_INDEX_TYPE
 
+    # Deployment capabilities & backfill state
+    text_search_enabled: bool = False
+    backfill_running: bool = False
+    pending_embeddings: int = 0
+
     # Configuration snapshot
     batch_size: int = 0
     auto_upgrade_enabled: bool = False
@@ -170,6 +175,7 @@ class ConfigUpdateRequest(BaseModel):
 
 
 class ConfigResponse(BaseModel):
+    enable_text_search: bool = False
     faiss_index_type: str
     auto_upgrade_enabled: bool
     auto_save_interval_s: int
@@ -230,7 +236,7 @@ class DiscoveredMemberItem(BaseModel):
 class SimilarBatchItem(BaseModel):
     batch_id: int
     size: int
-    mode: DiscoveryMode = "confirmed"
+    mode: DiscoveryMode | None = None
     datasource: DatasourceType = "skin"
     seed: DiscoveredMemberItem
     members: list[DiscoveredMemberItem]
@@ -243,5 +249,7 @@ class DiscoverResponse(BaseModel):
     total_probes: int
     query_time_ms: float
     datasource: DatasourceType = "skin"
-    mode: DiscoveryMode = "confirmed"
+    mode: DiscoveryMode | None = None
+    max_diff_ratio: float = 0.05
+    max_hamming: int = 4
     stages: DiscoverStages = Field(default_factory=DiscoverStages)

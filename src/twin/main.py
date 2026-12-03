@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from twin.api.routes import router
 from twin.core.config import settings
 from twin.services.embedding import load_model
+from twin.services.index_service import backfill_missing_embeddings
 from twin.services.indexer import indexer
 from twin.services.sync import sync_images_dir
 
@@ -31,13 +32,19 @@ logging.basicConfig(
 logger = logging.getLogger("twin")
 
 
-def _run_sync_background() -> None:
-    """Run sync_images_dir in a background thread so the server is ready immediately.
+def _run_startup_backfill(prefix: str) -> None:
+    """Backfill missing embeddings when text search is enabled."""
+    if not settings.enable_text_search:
+        return
+    bf = backfill_missing_embeddings()
+    if bf["backfilled"] > 0 or bf["failed"] > 0:
+        logger.info("%s: %d embedded, %d failed", prefix, bf["backfilled"], bf["failed"])
 
-    Progress is tracked inside sync.py's shared _sync_state; the
-    GET /api/v1/sync/status endpoint reads it directly.
-    """
+
+def _run_startup_tasks_background() -> None:
+    """Backfill missing embeddings (when enabled) then sync images_dir in background."""
     try:
+        _run_startup_backfill("Background backfill finished")
         result = sync_images_dir()
         logger.info(
             "Background sync finished: %d total, %d indexed, %d skipped, %d failed",
@@ -47,24 +54,30 @@ def _run_sync_background() -> None:
             result["failed"],
         )
     except Exception:
-        logger.exception("Background sync failed")
+        logger.exception("Background startup backfill/sync failed")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup: load model + restore index. Shutdown: persist index."""
+    """Startup: conditionally load model + restore index (+ backfill). Shutdown: persist index."""
     logger.info("=== Twin starting up ===")
     settings.ensure_dirs()
-    load_model(
-        device=settings.device or None,
-        model_name=settings.model_name,
-        pretrained=settings.pretrained,
-    )
-    indexer._init_gpu()  # must precede load() to wrap index in GPU
-    indexer.load()
+    if settings.enable_text_search:
+        load_model(
+            device=settings.device or None,
+            model_name=settings.model_name,
+            pretrained=settings.pretrained,
+        )
+        indexer._init_gpu()  # must precede load() to wrap index in GPU
+    else:
+        logger.info(
+            "Text search disabled (TWIN_ENABLE_TEXT_SEARCH=false) — skipping model load"
+        )
+    indexer.load(include_vectors=settings.enable_text_search)
     indexer.start_auto_save()
 
     if settings.sync_on_startup:
+        _run_startup_backfill("Backfill result")
         sync_result = sync_images_dir()
         logger.info(
             "Sync result: %d total, %d indexed, %d skipped, %d failed",
@@ -74,14 +87,17 @@ async def lifespan(app: FastAPI):
             sync_result["failed"],
         )
     else:
-        # Launch background sync so server is responsive immediately
+        # Launch background backfill + sync so server is responsive immediately
         logger.info("Starting background sync (use TWIN_SYNC_ON_STARTUP=true to block)")
-        threading.Thread(target=_run_sync_background, name="twin-sync", daemon=True).start()
+        threading.Thread(
+            target=_run_startup_tasks_background, name="twin-sync", daemon=True
+        ).start()
 
     logger.info(
-        "=== Twin ready (indexed: %d, index: %s) ===",
+        "=== Twin ready (indexed: %d, index: %s, text_search: %s) ===",
         indexer.count,
         indexer.index_type_name,
+        settings.enable_text_search,
     )
     yield
     logger.info("=== Twin shutting down ===")

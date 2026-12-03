@@ -144,3 +144,49 @@ def test_diffmask_hd_texture_nearest_scaling():
     assert res_weird.passed is False
     assert res_weird.details.get("reason") == "aspect_ratio_mismatch"
 
+
+def test_diffmask_verify_prepared_batch_matches_pairwise_verify():
+    """verify_prepared_batch must stay bit-for-bit identical to pairwise verify()."""
+    rng = np.random.default_rng(7)
+    base = rng.integers(0, 256, (64, 64, 4), dtype=np.uint8)
+    base[:, :, 3] = 255
+    q_img = Image.fromarray(base, mode="RGBA")
+
+    # Mix same-shape variants, exact copy, transparent image, HD 128x128, and aspect mismatch
+    cand_near = base.copy()
+    patch = (cand_near[:4, :4, :3].astype(np.int16) + 5).clip(0, 255).astype(np.uint8)
+    cand_near[:4, :4, :3] = patch
+
+    cand_far = base.copy()
+    cand_far[:20, :, :3] = (255 - cand_far[:20, :, :3]).astype(np.uint8)
+
+    cands = [
+        q_img.copy(),
+        Image.fromarray(cand_near, mode="RGBA"),
+        Image.fromarray(cand_far, mode="RGBA"),
+        Image.new("RGBA", (64, 64), (0, 0, 0, 0)),
+        q_img.resize((128, 128), resample=Image.Resampling.NEAREST),
+        Image.new("RGBA", (64, 20), (255, 0, 0, 255)),
+    ]
+
+    v = DiffMaskVerifier(tolerance=10, threshold=0.05)
+    q_prep = v.prepare(q_img)
+    c_preps = [v.prepare(c) for c in cands]
+    batch_results = v.verify_prepared_batch(q_prep, c_preps)
+
+    assert len(batch_results) == len(cands)
+    for idx, (cand_img, batch_res) in enumerate(zip(cands, batch_results)):
+        pair_res = v.verify(q_img, cand_img)
+        assert batch_res.passed == pair_res.passed, f"idx={idx}"
+        assert batch_res.diff_ratio == pair_res.diff_ratio, f"idx={idx}"
+        assert batch_res.score == pair_res.score, f"idx={idx}"
+        assert batch_res.details == pair_res.details, f"idx={idx}"
+
+
+def test_diffmask_rejects_negative_tolerance():
+    """Domain closure: tolerance < 0 must fail loudly."""
+    import pytest
+
+    with pytest.raises(ValueError, match="tolerance must be >= 0"):
+        DiffMaskVerifier(tolerance=-1)
+

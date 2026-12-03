@@ -39,6 +39,7 @@ from twin.services.embedding import (
     is_loaded,
 )
 from twin.services.index_service import (
+    get_backfill_status,
     get_batch_status,
     get_task_status,
     index_batch,
@@ -80,6 +81,7 @@ def _validate_image(filename: str, content: bytes) -> Image.Image:
 # ---------------------------------------------------------------------------
 @router.get("/health", response_model=HealthResponse)
 def health():
+    backfill = get_backfill_status()
     return HealthResponse(
         status="ok",
         indexed_count=indexer.count,
@@ -92,6 +94,10 @@ def health():
         # Faiss runtime
         faiss_gpu_enabled=indexer.faiss_gpu_enabled,
         faiss_index_type=settings.faiss_index_type,
+        # Deployment capabilities & backfill state
+        text_search_enabled=settings.enable_text_search,
+        backfill_running=backfill["running"],
+        pending_embeddings=indexer.get_pending_embedding_count(),
         # Config snapshot
         batch_size=settings.batch_size,
         auto_upgrade_enabled=settings.faiss_auto_upgrade,
@@ -127,10 +133,21 @@ def search_endpoint(file: UploadFile = File(...)):
 @router.post(
     "/search/text",
     response_model=TextSearchResponse,
-    responses={400: {"model": ErrorResponse}},
+    responses={
+        400: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+    },
 )
 def search_text_endpoint(body: TextSearchRequest):
     """Search for images using a natural language text query via CLIP."""
+    if not settings.enable_text_search:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Text search is disabled on this server. "
+                "Set TWIN_ENABLE_TEXT_SEARCH=true to enable."
+            ),
+        )
     try:
         result = search_by_text(body.query, body.k, datasource=body.datasource)
         return TextSearchResponse(**result)
@@ -321,6 +338,11 @@ def set_gpu_endpoint(body: dict = None):
     Body: {"enabled": true} or {"enabled": false}
     HNSW indices are CPU-only — GPU is not available for them.
     """
+    if not settings.enable_text_search:
+        return {
+            "status": "skipped",
+            "reason": "text search is disabled (TWIN_ENABLE_TEXT_SEARCH=false)",
+        }
     body = body or {}
     enabled = body.get("enabled", True)
     return indexer.set_gpu_enabled(enabled)
@@ -332,6 +354,11 @@ def set_gpu_endpoint(body: dict = None):
 @router.post("/index/train")
 def train_index_endpoint():
     """Train/upgrade the Faiss index from Flat to IVF for faster search."""
+    if not settings.enable_text_search:
+        return {
+            "status": "skipped",
+            "reason": "text search is disabled (TWIN_ENABLE_TEXT_SEARCH=false)",
+        }
     return indexer.train_index()
 
 
@@ -342,6 +369,7 @@ def train_index_endpoint():
 def get_config():
     """Return current runtime configuration."""
     return ConfigResponse(
+        enable_text_search=settings.enable_text_search,
         faiss_index_type=settings.faiss_index_type,
         auto_upgrade_enabled=settings.faiss_auto_upgrade,
         auto_save_interval_s=settings.auto_save_interval,
@@ -367,6 +395,11 @@ def update_config(body: ConfigUpdateRequest):
     restart_autosave = False
 
     if body.faiss_index_type is not None and body.faiss_index_type != settings.faiss_index_type:
+        if not settings.enable_text_search:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot switch Faiss float index type while TWIN_ENABLE_TEXT_SEARCH=false.",
+            )
         if body.faiss_index_type not in ("flat", "ivf_flat", "ivf_pq", "hnsw"):
             raise HTTPException(
                 status_code=400,
@@ -455,10 +488,16 @@ def list_index_endpoint(
 # Serve images
 # ---------------------------------------------------------------------------
 @router.get("/images/{filename}")
-def serve_image(filename: str):
-    """Serve an image file from the images directory (for preview thumbnails)."""
-    file_path = settings.images_path / filename
-    if not file_path.is_file():
+def serve_image(
+    filename: str,
+    datasource: DatasourceType | None = Query(default=None),
+    id: int | None = Query(default=None, ge=0),
+):
+    """Serve an image file from the index or images directory."""
+    if Path(filename).name != filename or filename in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    file_path = indexer.resolve_image_path(filename, datasource=datasource, item_id=id)
+    if file_path is None:
         raise HTTPException(status_code=404, detail="Image not found")
     return FileResponse(file_path)
 
@@ -478,9 +517,22 @@ def get_discovered_batches(
     ),
     max_batches: int = Query(default=5, ge=1, le=50, description="Max batches to return"),
     batch_size: int = Query(default=5, ge=2, le=20, description="Max cluster size per batch"),
-    mode: DiscoveryMode = Query(
-        default="confirmed",
-        description="Discovery mode ('confirmed' for duplicates, 'variants' for recolors/edits)",
+    max_diff_ratio: float | None = Query(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Max pixel differing ratio [0.0, 1.0] for DiffMask verification",
+    ),
+    max_hamming: int | None = Query(
+        default=None,
+        ge=0,
+        le=64,
+        description="Max 64-bit pHash Hamming distance for binary recall",
+    ),
+    mode: DiscoveryMode | None = Query(
+        default=None,
+        deprecated=True,
+        description="Legacy preset ('confirmed' or 'variants'); prefer max_diff_ratio/max_hamming",
     ),
     max_probes: int = Query(default=200, ge=1, le=1000, description="Max exploration attempts"),
     seed_strategy: SeedStrategy = Query(
@@ -493,6 +545,8 @@ def get_discovered_batches(
         datasource=datasource,
         max_batches=max_batches,
         batch_size=batch_size,
+        max_diff_ratio=max_diff_ratio,
+        max_hamming=max_hamming,
         mode=mode,
         max_probes=max_probes,
         seed_strategy=seed_strategy,

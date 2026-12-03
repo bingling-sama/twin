@@ -2,14 +2,11 @@ import { useEffect, useState, useRef } from "react";
 import {
   getHealth,
   getSyncStatus,
-  getBatchStatus,
   getConfig,
   updateConfig,
   setGpuEnabled,
   indexImage,
-  indexBatch,
   indexBatchAsync,
-  getBatchTaskStatus,
   clearIndex,
   trainIndex,
   type HealthData,
@@ -21,11 +18,13 @@ import {
   type IndexStatus,
   type BatchIndexResult,
 } from "../api/twin";
+import { useSession } from "../app/session-context";
 
 export default function Manage() {
+  const { invalidateResults } = useSession();
   const [health, setHealth] = useState<HealthData | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
-  const [result, setResult] = useState<IndexStatus | BatchIndexResult | { status: string } | null>(null);
+  const [result, setResult] = useState<IndexStatus | BatchIndexResult | { status: string; [key: string]: unknown } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [training, setTraining] = useState(false);
@@ -45,10 +44,6 @@ export default function Manage() {
     try { setSyncStatus(await getSyncStatus()); } catch { /* server off */ }
   }
 
-  async function refreshConfig() {
-    try { setConfig(await getConfig()); } catch { /* server off */ }
-  }
-
   async function saveConfig(updates: Record<string, unknown>, label: string) {
     setSaving(label);
     try { setConfig(await updateConfig(updates)); refreshHealth(); }
@@ -56,7 +51,24 @@ export default function Manage() {
     finally { setSaving(null); }
   }
 
-  useEffect(() => { refreshHealth(); refreshSync(); refreshConfig(); }, []);
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try { const h = await getHealth(); if (active) setHealth(h); } catch { /* server off */ }
+      try { const s = await getSyncStatus(); if (active) setSyncStatus(s); } catch { /* server off */ }
+      try { const c = await getConfig(); if (active) setConfig(c); } catch { /* server off */ }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  // Poll /health while embedding backfill is active so progress banner clears cleanly
+  useEffect(() => {
+    if (!health?.backfill_running && (health?.pending_embeddings ?? 0) === 0) return;
+    const timer = window.setInterval(() => {
+      void refreshHealth();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [health?.backfill_running, health?.pending_embeddings]);
 
   // SSE: sync status stream (connects when sync might be running)
   useEffect(() => {
@@ -182,7 +194,11 @@ export default function Manage() {
   async function handleClear() {
     if (!confirm("Clear the entire index? This cannot be undone.")) return;
     setLoading(true); setError(null); setResult(null);
-    try { setResult(await clearIndex()); refreshHealth(); }
+    try {
+      setResult(await clearIndex());
+      invalidateResults();
+      refreshHealth();
+    }
     catch (e: any) { setError(e.response?.data?.detail ?? e.message); }
     finally { setLoading(false); }
   }
@@ -216,6 +232,7 @@ export default function Manage() {
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
       setConfig(updated);
       setResult({ status: "switched", index_type: updated.faiss_index_type, elapsed_s: elapsed });
+      invalidateResults();
       refreshHealth();
     }
     catch (e: any) { setError(e.response?.data?.detail ?? e.message); }
@@ -223,6 +240,8 @@ export default function Manage() {
   }
 
   const count = health ? health.indexed_count.toLocaleString() : "—";
+  const textSearchDisabled = health?.text_search_enabled === false;
+  const requiresTextSearchTitle = "Requires TWIN_ENABLE_TEXT_SEARCH=true";
 
   // Shared stat-label style
   const labelCls = "text-[11px] font-medium text-stone uppercase tracking-wider";
@@ -263,6 +282,21 @@ export default function Manage() {
         </section>
       )}
 
+      {/* ── Embedding Backfill banner ── */}
+      {(health?.backfill_running || (health?.pending_embeddings ?? 0) > 0) && (
+        <section className="mb-5 px-4 py-3 bg-surface border border-hairline rounded-lg">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-brand-green inline-block" />
+              <h3 className="text-sm font-medium text-ink">Embedding Backfill</h3>
+            </div>
+            <span className="text-xs font-mono text-stone">
+              Pending: {(health?.pending_embeddings ?? 0).toLocaleString()} item(s)
+            </span>
+          </div>
+        </section>
+      )}
+
       {/* ── Rebuilding banner ── */}
       {rebuilding && (
         <section className="mb-5 px-5 py-4 bg-brand-teal-deep text-white rounded-xl">
@@ -283,7 +317,7 @@ export default function Manage() {
             {rebuildStatus?.phase === "saving" && "Saving new index to disk…"}
             {!rebuildStatus?.phase && "Preparing…"}
           </p>
-          {rebuildStatus?.n_vectors > 0 && (
+          {rebuildStatus && rebuildStatus.n_vectors > 0 && (
             <p className="text-xs text-white/50 mt-2">{rebuildStatus.n_vectors.toLocaleString()} vectors — {rebuildStatus.phase === "training" ? "1–2 minutes" : "5–30 seconds"}</p>
           )}
         </section>
@@ -293,13 +327,29 @@ export default function Manage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
         {/* CLIP Model */}
         <div className={cardCls}>
-          <h3 className="text-xs font-semibold text-slate uppercase tracking-wider mb-3">CLIP Model</h3>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-xs font-semibold text-slate uppercase tracking-wider">CLIP Model</h3>
+            {health && textSearchDisabled && (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-surface border border-hairline text-stone">
+                TWIN_ENABLE_TEXT_SEARCH=false
+              </span>
+            )}
+          </div>
           <div className="space-y-2">
             <div className="flex justify-between items-center">
               <span className={labelCls}>Status</span>
               <span className="flex items-center gap-1.5">
-                {dot(!!health?.model_loaded)}
-                <span className={valueCls}>{health?.model_loaded ? "Loaded" : "Offline"}</span>
+                {textSearchDisabled ? (
+                  <>
+                    <span className="w-2 h-2 rounded-full inline-block bg-stone/50" />
+                    <span className={valueCls}>Disabled</span>
+                  </>
+                ) : (
+                  <>
+                    {dot(!!health?.model_loaded)}
+                    <span className={valueCls}>{health?.model_loaded ? "Loaded" : "Offline"}</span>
+                  </>
+                )}
               </span>
             </div>
             <div className="flex justify-between items-center">
@@ -336,7 +386,8 @@ export default function Manage() {
                 className="border border-hairline-strong rounded text-xs font-mono px-2 py-1 bg-white text-ink cursor-pointer disabled:opacity-50"
                 value={config?.faiss_index_type || ""}
                 onChange={(e) => handleSwitchType(e.target.value)}
-                disabled={rebuilding || training || !!saving}
+                disabled={rebuilding || training || !!saving || textSearchDisabled}
+                title={textSearchDisabled ? requiresTextSearchTitle : "Switch Faiss float index type"}
               >
                 <option value="flat">flat</option>
                 <option value="ivf_flat">ivf_flat</option>
@@ -349,8 +400,16 @@ export default function Manage() {
               <button
                 className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${health?.faiss_gpu_enabled ? "bg-brand-green" : "bg-gray-300"}`}
                 onClick={handleToggleGpu}
-                disabled={!!saving || health?.index_type?.includes("HNSW")}
-                title={health?.index_type?.includes("HNSW") ? "HNSW is CPU-only" : (health?.faiss_gpu_enabled ? "Disable GPU" : "Enable GPU")}
+                disabled={!!saving || textSearchDisabled || health?.index_type?.includes("HNSW")}
+                title={
+                  textSearchDisabled
+                    ? requiresTextSearchTitle
+                    : health?.index_type?.includes("HNSW")
+                    ? "HNSW is CPU-only"
+                    : health?.faiss_gpu_enabled
+                    ? "Disable GPU"
+                    : "Enable GPU"
+                }
               >
                 <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${health?.faiss_gpu_enabled ? "translate-x-4.5" : "translate-x-1"}`} />
                 {saving === "gpu" && <span className="absolute -right-5 text-xs text-muted">…</span>}
@@ -601,7 +660,12 @@ export default function Manage() {
           Upgrade the Faiss index from Flat to IVF for faster search on large datasets.
           {health && <span className="text-slate"> Current type: <code className="bg-surface px-1 rounded text-xs">{health.index_type}</code>.</span>}
         </p>
-        <button className="border border-hairline-strong text-ink px-[22px] py-2.5 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-50" onClick={handleTrain} disabled={training || rebuilding}>
+        <button
+          className="border border-hairline-strong text-ink px-[22px] py-2.5 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-50"
+          onClick={handleTrain}
+          disabled={training || rebuilding || textSearchDisabled}
+          title={textSearchDisabled ? requiresTextSearchTitle : undefined}
+        >
           {training ? "Training..." : "Train IVF"}
         </button>
       </section>
